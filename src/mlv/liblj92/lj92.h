@@ -68,4 +68,7 @@ int lj92_encode(uint16_t* image, int width, int height, int bitdepth,
                 int readLength, int skipLength,
                 uint16_t* delinearize,int delinearizeLength,
                 uint8_t** encoded, int* encodedLength);
+int lj92_encode_into(uint16_t *image, int width, int height, int bitdepth,
+                     int readLength, int skipLength, uint16_t *delinearize, int delinearizeLength,
+                     uint8_t *encoded, int capacity, int *encodedLength);
 #endif

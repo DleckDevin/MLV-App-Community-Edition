@@ -7,6 +7,9 @@
 
 #include "FocusPixelMapManager.h"
 #include <QByteArray>
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+#include <QByteArrayView>
+#endif
 
 //Constructor
 FocusPixelMapManager::FocusPixelMapManager(QObject *parent) : QObject(parent)
@@ -36,7 +39,7 @@ bool FocusPixelMapManager::isMapAvailable(mlvObject_t *pMlvObject)
     {
         return false;
     }
-    foreach( QJsonValue entry, files )
+    for( const QJsonValue &entry : files )
     {
         if( entry.toObject().value( "name" ).toString() == searchName ) return true;
     }
@@ -52,11 +55,11 @@ bool FocusPixelMapManager::downloadMap(mlvObject_t *pMlvObject)
     {
         return false;
     }
-    foreach( QJsonValue entry, files )
+    for( const QJsonValue &entry : files )
     {
         if( entry.toObject().value( "name" ).toString() == searchName )
         {
-            manager->doDownload( QUrl( entry.toObject().value( "download_url" ).toString() ) );
+            manager->doDownload( QUrl( entry.toObject().value( "download_url" ).toString() ), QCoreApplication::applicationDirPath() );
             while( !manager->isDownloadReady() )
             {
                 qApp->processEvents();
@@ -77,11 +80,11 @@ bool FocusPixelMapManager::downloadAllMaps(mlvObject_t *pMlvObject)
     {
         return false;
     }
-    foreach( QJsonValue entry, files )
+    for( const QJsonValue &entry : files )
     {
         if( entry.toObject().value( "name" ).toString().startsWith( searchName ) )
         {
-            manager->doDownload( QUrl( entry.toObject().value( "download_url" ).toString() ) );
+            manager->doDownload( QUrl( entry.toObject().value( "download_url" ).toString() ), QCoreApplication::applicationDirPath() );
             while( !manager->isDownloadReady() )
             {
                 qApp->processEvents();
@@ -103,7 +106,7 @@ int FocusPixelMapManager::updateAllMaps( bool justCheck )
     {
         return 0;
     }
-    foreach( QJsonValue entry, files )
+    for( const QJsonValue &entry : files )
     {
         QString fileName = entry.toObject().value( "name" ).toString();
         QByteArray shaJson = entry.toObject().value( "sha" ).toString().toUtf8();
@@ -114,7 +117,11 @@ int FocusPixelMapManager::updateAllMaps( bool justCheck )
         {
             QCryptographicHash hash(QCryptographicHash::Sha1);
             QByteArray header = QString( "blob %1" ).arg( f.size() ).toUtf8();
-            hash.addData( header.data(), header.size() + 1 );
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+            hash.addData( QByteArrayView( header.constData(), header.size() + 1 ) );
+#else
+            hash.addData( header.constData(), header.size() + 1 );
+#endif
             hash.addData( f.readAll() );
             shaFile = hash.result().toHex();
 
@@ -129,7 +136,7 @@ int FocusPixelMapManager::updateAllMaps( bool justCheck )
                 }
                 else
                 {
-                    manager->doDownload( QUrl( entry.toObject().value( "download_url" ).toString() ) );
+                    manager->doDownload( QUrl( entry.toObject().value( "download_url" ).toString() ), QCoreApplication::applicationDirPath() );
                     while( !manager->isDownloadReady() )
                     {
                         qApp->processEvents();
@@ -147,12 +154,13 @@ int FocusPixelMapManager::updateAllMaps( bool justCheck )
 //Get map list online from repos
 QJsonArray FocusPixelMapManager::getMapList()
 {
-    manager->doDownload( QUrl( "https://api.github.com/repos/ilia3101/MLV-App/contents/pixel_maps" ) );
+    manager->doDownload( QUrl( "https://api.github.com/repos/ilia3101/MLV-App/contents/pixel_maps" ), QCoreApplication::applicationDirPath() );
 
     while( !manager->isDownloadReady() )
     {
         qApp->processEvents();
     }
+    if( !manager->downloadSuccess() ) return QJsonArray();
 
     QString fileName = QString( "%1/pixel_maps" ).arg( QCoreApplication::applicationDirPath() );
     QFile file( fileName );

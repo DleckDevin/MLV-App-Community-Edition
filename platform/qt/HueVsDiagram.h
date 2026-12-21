@@ -35,8 +35,8 @@ private:
     QPoint m_cursor;
     uint16_t m_width;
     bool m_pointSelected;
-    bool m_firstPoint;
-    bool m_lastPoint;
+    bool m_firstPoint = false;
+    bool m_lastPoint = false;
     bool *m_pFrameChanged;
     bool m_LoadAll;
     DiagramType m_diagramType;

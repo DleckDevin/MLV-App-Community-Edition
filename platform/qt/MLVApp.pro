@@ -4,16 +4,10 @@
 #
 #-------------------------------------------------
 
-QT       += core gui multimedia
+QT       += core gui multimedia network
 
-win32{
-    greaterThan(QT_MAJOR_VERSION, 5): CONFIG   += c++17
-    else: CONFIG += c++14
-}
-else{
-    greaterThan(QT_MAJOR_VERSION, 5): CONFIG   += c++15
-    else: CONFIG += c++14
-}
+greaterThan(QT_MAJOR_VERSION, 5): CONFIG += c++17
+else: CONFIG += c++14
 
 greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 
@@ -70,7 +64,7 @@ macx{
         QMAKE_CXX = /usr/local/opt/llvm/bin/clang++
         QMAKE_LINK = /usr/local/opt/llvm/bin/clang++
         QMAKE_CFLAGS += -fopenmp -ftree-vectorize
-        QMAKE_CXXFLAGS += -fopenmp -std=c++15 -ftree-vectorize
+        QMAKE_CXXFLAGS += -fopenmp -ftree-vectorize
         INCLUDEPATH += -I/usr/local/opt/llvm/include
         LIBS += -L/usr/local/opt/llvm/lib -lomp -lc++ -lc++abi -L/usr/local/opt/openssl/lib -lssl
         QMAKE_MACOSX_DEPLOYMENT_TARGET = 10.8
@@ -82,7 +76,7 @@ macx{
         QMAKE_CXX = /opt/homebrew/opt/llvm/bin/clang++
         QMAKE_LINK = /opt/homebrew/opt/llvm/bin/clang++
         QMAKE_CFLAGS += -fopenmp -ftree-vectorize -fno-math-errno
-        QMAKE_CXXFLAGS += -fopenmp -std=c++15 -ftree-vectorize -fno-math-errno
+        QMAKE_CXXFLAGS += -fopenmp -ftree-vectorize -fno-math-errno
         QMAKE_CFLAGS_RELEASE -= -O2
         QMAKE_CFLAGS_RELEASE += -O3
         QMAKE_CXXFLAGS_RELEASE -= -O2
@@ -146,7 +140,7 @@ linux-g++*{
         QMAKE_CFLAGS += -std=c99
     }
     QMAKE_CFLAGS += -O3 -fopenmp  -ftree-vectorize
-    QMAKE_CXXFLAGS += -fopenmp -std=c++11 -ftree-vectorize
+    QMAKE_CXXFLAGS += -fopenmp -ftree-vectorize
     LIBS += -lgomp -luuid
     equals(QT_ARCH, x86_64) {
         QMAKE_CFLAGS += -msse4.1 -mssse3 -msse3 -msse2 -msse
@@ -313,6 +307,11 @@ jpeg2k_enabled {
 macx: SOURCES += ../cocoa/avf_lib/avf_lib.m
 
 HEADERS += MainWindow.h \
+    QtCompat.h \
+    ClipFiles.h \
+    CurvePoints.h \
+    FcpxmlClips.h \
+    ../../src/mlv/atomic_output.h \
     ../../src/debayer/debayer.h \
     ../../src/debayer/helpersse2.h \
     ../../src/debayer/conv.h \
@@ -441,10 +440,10 @@ HEADERS += MainWindow.h \
 jpeg2k_enabled {
     HEADERS += \
         ../../src/mlv/OpenJPH/ojph_wrapper.h \
-        ../../src/mlv/OpenJPH/openjph/*.h \
-        ../../src/mlv/OpenJPH/codestream/*.h \
-        ../../src/mlv/OpenJPH/coding/*.h \
-        ../../src/mlv/OpenJPH/transform/*.h
+        $$files($$OPENJPH/openjph/*.h) \
+        $$files($$OPENJPH/codestream/*.h) \
+        $$files($$OPENJPH/coding/*.h) \
+        $$files($$OPENJPH/transform/*.h)
 
     macx:equals(QT_ARCH, arm64) {
         HEADERS += \

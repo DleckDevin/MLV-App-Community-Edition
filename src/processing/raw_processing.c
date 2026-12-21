@@ -1630,7 +1630,7 @@ void processingSetGammaGradient(processingObject_t * processing, double gammaVal
 
     /* Exposure */
     double exposure_factor = pow(2.0, processing->exposure_stops+processing->gradient_exposure_stops);
-    if (processing->exposure_stops < 0) exposure_factor = 1;
+    if (processing->exposure_stops + processing->gradient_exposure_stops < 0.0) exposure_factor = 1;
     /* Precalculate the curve */
     for (int i = 0; i < 65536; ++i)
     {
@@ -2081,7 +2081,7 @@ void processingSetGCurve(processingObject_t *processing, int num, float *pXin, f
     //Data into x of output sets
     for( int i = 0; i < numOut; i++ )
     {
-        pXout[i] = i / (float)65536.0;
+        pXout[i] = i / (float)65535.0;
     }
 
     //Get the interpolated line
@@ -2093,7 +2093,7 @@ void processingSetGCurve(processingObject_t *processing, int num, float *pXin, f
         for( int i = 0; i < 65536; i++ )
         {
             if( pYout[i] > 1.0 ) pYout[i] = 1.0;
-            else if( pYout[i] < 0.0001 ) pYout[i] = 0.0001;
+            else if( pYout[i] < 0.0 ) pYout[i] = 0.0;
             curve[i] = pYout[i] * 65535.0;
         }
     }

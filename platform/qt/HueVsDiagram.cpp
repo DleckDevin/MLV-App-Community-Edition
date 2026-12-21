@@ -6,6 +6,8 @@
  */
 
 #include "HueVsDiagram.h"
+#include "CurvePoints.h"
+#include "QtCompat.h"
 #include <QPainter>
 #include <QDebug>
 #include <QMouseEvent>
@@ -173,21 +175,7 @@ void HueVsDiagram::resetLineDefaultPoints()
 //Load configuration string to settings
 void HueVsDiagram::setConfiguration(QString config)
 {
-    if( config.size() <= 0 ) return;
-    QVector<QPointF> *line;
-    line = &m_whiteLine;
-
-    line->clear();
-    while( config.size() > 0 && !config.startsWith( "?" ) )
-    {
-        QString val = config.left( config.indexOf( ";" ) );
-        config.remove( 0, config.indexOf( ";" )+1 );
-        float valueX = val.toFloat();
-        val = config.left( config.indexOf( ";" ) );
-        config.remove( 0, config.indexOf( ";" )+1 );
-        float valueY = val.toFloat();
-        line->append( QPointF( valueX, valueY ) );
-    }
+    if( !parseCurvePoints( config.section( '?', 0, 0 ), m_whiteLine ) ) return;
 
     m_LoadAll = true;
     paintElement();
@@ -318,18 +306,19 @@ void HueVsDiagram::initLine(QVector<QPointF> *line)
 void HueVsDiagram::mousePressEvent(QMouseEvent *mouse)
 {
     QVector<QPointF> *line = &m_whiteLine;
+    const QPointF position = mouseEventPosition( mouse );
 
-    if( ( mouse->localPos().x() ) < line->at(0).x() / 2 * (float)SIZEW+10
-     && ( mouse->localPos().x() ) > line->at(0).x() / 2 * (float)SIZEW-10
-     && ( QUARTERSIZEH-mouse->localPos().y() ) < (line->at(0).y() / 2 * (float)SIZEH+10)
-     && ( QUARTERSIZEH-mouse->localPos().y() ) > (line->at(0).y() / 2 * (float)SIZEH-10) )
+    if( position.x() < line->at(0).x() / 2 * (float)SIZEW+10
+     && position.x() > line->at(0).x() / 2 * (float)SIZEW-10
+     && QUARTERSIZEH-position.y() < (line->at(0).y() / 2 * (float)SIZEH+10)
+     && QUARTERSIZEH-position.y() > (line->at(0).y() / 2 * (float)SIZEH-10) )
     {
         m_firstPoint = true;
     }
-    else if( ( mouse->localPos().x() ) < line->at(line->count()-1).x() / 2 * (float)SIZEW+10
-     && ( mouse->localPos().x() ) > line->at(line->count()-1).x() / 2 * (float)SIZEW-10
-     && ( QUARTERSIZEH-mouse->localPos().y() ) < (line->at(line->count()-1).y() / 2 * (float)SIZEH+10)
-     && ( QUARTERSIZEH-mouse->localPos().y() ) > (line->at(line->count()-1).y() / 2 * (float)SIZEH-10) )
+    else if( position.x() < line->at(line->count()-1).x() / 2 * (float)SIZEW+10
+     && position.x() > line->at(line->count()-1).x() / 2 * (float)SIZEW-10
+     && QUARTERSIZEH-position.y() < (line->at(line->count()-1).y() / 2 * (float)SIZEH+10)
+     && QUARTERSIZEH-position.y() > (line->at(line->count()-1).y() / 2 * (float)SIZEH-10) )
     {
         m_lastPoint = true;
     }
@@ -340,10 +329,10 @@ void HueVsDiagram::mousePressEvent(QMouseEvent *mouse)
             /*qDebug() << mouse->localPos().x() << mouse->localPos().y()
                      << m_whiteLine.at(i).x() / 2 * (float)SIZE
                      << m_whiteLine.at(i).y() / 2 * (float)SIZE;*/
-            if( ( mouse->localPos().x() ) < line->at(i).x() / 2 * (float)SIZEW+10
-             && ( mouse->localPos().x() ) > line->at(i).x() / 2 * (float)SIZEW-10
-             && ( QUARTERSIZEH-mouse->localPos().y() ) < (line->at(i).y() / 2 * (float)SIZEH+10)
-             && ( QUARTERSIZEH-mouse->localPos().y() ) > (line->at(i).y() / 2 * (float)SIZEH-10) )
+            if( position.x() < line->at(i).x() / 2 * (float)SIZEW+10
+             && position.x() > line->at(i).x() / 2 * (float)SIZEW-10
+             && QUARTERSIZEH-position.y() < (line->at(i).y() / 2 * (float)SIZEH+10)
+             && QUARTERSIZEH-position.y() > (line->at(i).y() / 2 * (float)SIZEH-10) )
             {
                 line->removeAt( i );
                 break;
@@ -358,12 +347,13 @@ void HueVsDiagram::mousePressEvent(QMouseEvent *mouse)
 void HueVsDiagram::mouseDoubleClickEvent(QMouseEvent *mouse)
 {
     QVector<QPointF> *line = &m_whiteLine;
+    const QPointF position = mouseEventPosition( mouse );
     for( int i = 1; i < line->count()-1; i++ )
     {
-        if( ( mouse->localPos().x() ) < line->at(i).x() / 2 * (float)SIZEW+10
-         && ( mouse->localPos().x() ) > line->at(i).x() / 2 * (float)SIZEW-10
-         && ( QUARTERSIZEH-mouse->localPos().y() ) < (line->at(i).y() / 2 * (float)SIZEH+10)
-         && ( QUARTERSIZEH-mouse->localPos().y() ) > (line->at(i).y() / 2 * (float)SIZEH-10) )
+        if( position.x() < line->at(i).x() / 2 * (float)SIZEW+10
+         && position.x() > line->at(i).x() / 2 * (float)SIZEW-10
+         && QUARTERSIZEH-position.y() < (line->at(i).y() / 2 * (float)SIZEH+10)
+         && QUARTERSIZEH-position.y() > (line->at(i).y() / 2 * (float)SIZEH-10) )
         {
             line->removeAt( i );
             paintElement();
@@ -375,7 +365,8 @@ void HueVsDiagram::mouseDoubleClickEvent(QMouseEvent *mouse)
 //Mouse released -> deselect point
 void HueVsDiagram::mouseReleaseEvent(QMouseEvent *mouse)
 {
-    movePoint( mouse->localPos().x(), mouse->localPos().y(), false );
+    const QPointF position = mouseEventPosition( mouse );
+    movePoint( position.x(), position.y(), false );
     m_pointSelected = false;
     m_firstPoint = false;
     m_lastPoint = false;
@@ -384,7 +375,8 @@ void HueVsDiagram::mouseReleaseEvent(QMouseEvent *mouse)
 //Mouse moved -> move marker
 void HueVsDiagram::mouseMoveEvent(QMouseEvent *mouse)
 {
-    movePoint( mouse->localPos().x(), mouse->localPos().y(), true );
+    const QPointF position = mouseEventPosition( mouse );
+    movePoint( position.x(), position.y(), true );
 }
 
 //Move a point around

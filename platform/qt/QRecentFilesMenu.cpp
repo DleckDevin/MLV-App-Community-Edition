@@ -135,7 +135,7 @@ void QRecentFilesMenu::updateRecentFileActions()
         text.replace(QLatin1String("%s"), strippedName);
 
         QAction* recentFileAct = addAction(text);
-        if( i == 0 ) recentFileAct->setShortcut( QKeySequence(Qt::CTRL + Qt::Key_R) );
+        if( i == 0 ) recentFileAct->setShortcut( QKeySequence(Qt::CTRL | Qt::Key_R) );
         recentFileAct->setData(m_files[i]);
     }
     addSeparator();

@@ -7,7 +7,7 @@
 
 #include "QFileDialog"
 #include "QFile"
-#include "QXmlStreamReader"
+#include "FcpxmlClips.h"
 #include "QDirIterator"
 
 #include "FcpxmlSelectDialog.h"
@@ -52,7 +52,7 @@ void FcpxmlSelectDialog::on_pushButtonFcpxml_clicked()
                                            tr("FCPXML files (*.fcpxml *.xml)"));
 
     //Abort selected
-    if( fileName.count() == 0 ) return;
+    if( fileName.isEmpty() ) return;
     //Show filename
     ui->lineEditFcpxml->setText( fileName );
     xmlParser( fileName );
@@ -64,84 +64,16 @@ void FcpxmlSelectDialog::xmlParser(QString fileName)
 {
     ui->labelStatus->setText( "" );
 
-    //Open a XML stream for the file
-    QXmlStreamReader Rxml;
-    QFile file(fileName);
-    if( !file.open(QIODevice::ReadOnly | QFile::Text) )
+    const QStringList clips = fcpxmlClips( fileName );
+    QSet<QString> matches;
+    for( const QString &clip : clips ) matches.insert( clip.toCaseFolded() );
+    for( int row = 0; row < ui->tableWidget->rowCount(); ++row )
     {
-        return;
+        QTableWidgetItem *item = ui->tableWidget->item( row, 0 );
+        const QString key = QFileInfo( item->text() ).completeBaseName().toCaseFolded();
+        const bool selected = !matches.isEmpty() && matches.contains( key ) != ui->checkBoxInvert->isChecked();
+        item->setCheckState( selected ? Qt::Checked : Qt::Unchecked );
     }
-
-    //Parse
-    Rxml.setDevice(&file);
-    while( !Rxml.atEnd() )
-    {
-        Rxml.readNext();
-        if( Rxml.isStartElement() && ( Rxml.name() == QString( "clip" ) || Rxml.name() == QString( "asset-clip" ) || Rxml.name() == QString( "asset" ) )  )
-        {
-            //Read clipname
-            if( Rxml.attributes().count() != 0 )
-            {
-                QString clip;
-                for( int i = 0; i < Rxml.attributes().count(); i++ )
-                {
-                    if( Rxml.attributes().at(i).name() == QString( "name" ) )
-                    {
-                        clip = Rxml.attributes().at(i).value().toString();
-                    }
-                }
-                if( clip.isEmpty() ) continue;
-
-                //Clean the davinci resolve naming to a correct real name
-                if( clip.contains( ".[" ) ) clip = clip.left( clip.indexOf( ".[" ) );
-                if( clip.right(5).contains( "." ) ) clip = clip.left( clip.lastIndexOf( "." ) );
-
-                int row = ui->tableWidget->rowCount();
-                for( int i = 0; i < row; i++ )
-                {
-                    if( ui->tableWidget->item( i, 0 )->text().contains( clip + ".mlv", Qt::CaseInsensitive) )
-                    {
-                        if( !ui->checkBoxInvert->isChecked() ) ui->tableWidget->item( i, 0 )->setCheckState( Qt::Checked );
-                        else ui->tableWidget->item( i, 0 )->setCheckState( Qt::Unchecked );
-                        break;
-                    }
-                }
-            }
-        }
-        if( Rxml.isStartElement() && ( Rxml.name() == QString( "clipitem" ) ) )
-        {
-            while( !(Rxml.isEndElement() && ( Rxml.name() == QString( "clipitem" ) ) ) )
-            {
-                Rxml.readNext();
-                if( Rxml.isStartElement() && ( Rxml.name() == QString( "name" ) ) )
-                {
-                    QString clip = Rxml.readElementText();
-                    if( clip.isEmpty() ) continue;
-
-                    //Clean the davinci resolve naming to a correct real name
-                    if( clip.contains( ".[" ) ) clip = clip.left( clip.indexOf( ".[" ) );
-                    if( clip.right(5).contains( "." ) ) clip = clip.left( clip.lastIndexOf( "." ) );
-
-                    int row = ui->tableWidget->rowCount();
-                    for( int i = 0; i < row; i++ )
-                    {
-                        if( ui->tableWidget->item( i, 0 )->text().contains( clip + ".mlv", Qt::CaseInsensitive) )
-                        {
-                            if( !ui->checkBoxInvert->isChecked() ) ui->tableWidget->item( i, 0 )->setCheckState( Qt::Checked );
-                            else ui->tableWidget->item( i, 0 )->setCheckState( Qt::Unchecked );
-                            break;
-                        }
-                    }
-
-                    while( !(Rxml.isEndElement() && ( Rxml.name() == QString( "clipitem" ) ) ) )
-                    {
-                        Rxml.readNext();
-                    }
-                }
-            }
-        }
-    }
-    file.close();
 }
 
 //Set status label and select button

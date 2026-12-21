@@ -7,9 +7,18 @@
 
 #include "MoveToTrash.h"
 #include <QtGui>
+#include <QFileInfo>
+#include <QVector>
 #include <stdio.h>
 #include <stdlib.h>
 #include <QString>
+#include <QProcess>
+#ifdef Q_OS_LINUX
+#include <QStandardPaths>
+#include <cerrno>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #ifdef Q_OS_WIN
 #include "windows.h"
 #endif
@@ -19,15 +28,13 @@ int MoveToTrash( QString fileName )
 {
     //########################## OSX ##########################
 #ifdef Q_OS_MAC
-    QString command = QString( "osascript -e 'set theFile to POSIX file \"%1\"' "
-                      "-e 'tell application \"Finder\"' "
-                      "-e 'delete theFile' "
-                      "-e 'end tell' "
-                      ">/dev/null" ).arg( fileName );
-
-    int status = system( command.toUtf8().data() );
-    //qDebug() << "Move file to trash status:" << status;
-    return status;
+    QString escapedPath = QFileInfo( fileName ).absoluteFilePath();
+    escapedPath.replace( "\\", "\\\\" );
+    escapedPath.replace( "\"", "\\\"" );
+    escapedPath.replace( "\r", "\\r" );
+    escapedPath.replace( "\n", "\\n" );
+    const QString script = QString( "tell application \"Finder\" to delete POSIX file \"%1\"" ).arg( escapedPath );
+    return QProcess::execute( "osascript", QStringList() << "-e" << script );
 #endif
 
     //########################## WINDOWS ##########################
@@ -36,11 +43,12 @@ int MoveToTrash( QString fileName )
     if( !fileinfo.exists() )
         return 1;
         //throw OdtCore::Exception( "File doesnt exists, cant move to trash" );
-    WCHAR from[ MAX_PATH ];
-    memset( from, 0, sizeof( from ));
-    int l = fileinfo.absoluteFilePath().toWCharArray( from );
-    Q_ASSERT( 0 <= l && l < MAX_PATH );
-    from[ l ] = '\0';
+    const QString absolutePath = fileinfo.absoluteFilePath();
+    QVector<wchar_t> from( absolutePath.size() + 2 );
+    const int l = absolutePath.toWCharArray( from.data() );
+    if( l < 0 || l + 1 >= from.size() ) return 1;
+    from[ l ] = L'\0';
+    from[ l + 1 ] = L'\0';
     SHFILEOPSTRUCT fileop;
     memset( &fileop, 0, sizeof( fileop ) );
     fileop.wFunc = FO_DELETE;
@@ -56,40 +64,17 @@ int MoveToTrash( QString fileName )
 
     //########################## LINUX ##########################
 #ifdef Q_OS_LINUX
-#ifdef QT_GUI_LIB
-    QFileInfo fileInfo = QFileInfo( fileName );
-
-    QDateTime currentTime(QDateTime::currentDateTime());    // save System time
-
-    QString trashFilePath=QDir::homePath()+"/.local/share/Trash/files/";    // trash file path contain delete files
-    QString trashInfoPath=QDir::homePath()+"/.local/share/Trash/info/";     // trash info path contain delete files information
-
-    int fileCounter = 1;
-    QString fileNum("");
-    while( QFile(trashFilePath+fileInfo.completeBaseName()+"."+fileNum+fileInfo.completeSuffix()).exists())
-    {
-        ++fileCounter;
-        fileNum = QString::number(fileCounter) + ".";
-    }
-
-    // create file format for trash info file----- START
-    QFile infoFile(trashInfoPath+fileInfo.completeBaseName()+"."+fileNum+fileInfo.completeSuffix()+".trashinfo");     //filename+extension+.trashinfo //  create file information file in /.local/share/Trash/info/ folder
-    infoFile.open(QIODevice::ReadWrite);
-    QTextStream stream(&infoFile);         // for write data on open file
-    stream<<"[Trash Info]\n";
-    stream<<"Path="+QString(QUrl::toPercentEncoding(fileInfo.absoluteFilePath(),"~_-./")) + "\n";     // convert path string in percentage decoding scheme string
-    stream<<"DeletionDate="+currentTime.toString("yyyy-MM-dd")+"T"+currentTime.toString("hh:mm:ss") + "\n";      // get date and time format YYYY-MM-DDThh:mm:ss
-    infoFile.close();
-    // create info file format of trash file----- END
-
-    QDir file;
-    file.rename(fileInfo.absoluteFilePath(),trashFilePath+fileInfo.completeBaseName()+"."+fileNum+fileInfo.completeSuffix());  // rename(file old path, file trash path)
-
-    return 0;
+#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
+    const QString data = QStandardPaths::writableLocation( QStandardPaths::GenericDataLocation );
+    if( !QDir::isAbsolutePath( data ) || !QDir().mkpath( data ) ) return 1;
+    const QString trash = QDir( data ).filePath( "Trash" );
+    const QByteArray path = QFile::encodeName( trash );
+    if( ::mkdir( path.constData(), 0700 ) != 0 && errno != EEXIST ) return 1;
+    const QFileInfo directory( trash );
+    if( !directory.isDir() || directory.isSymLink() || directory.ownerId() != geteuid() || !directory.isWritable() ) return 1;
+    return QFile::moveToTrash( fileName ) ? 0 : 1;
 #else
-    Q_UNUSED( fileName );
-    //throw Exception( "Trash in server-mode not supported" );
-    return 1;
+    return QProcess::execute( "gio", QStringList() << "trash" << "--" << QFileInfo( fileName ).absoluteFilePath() );
 #endif
 #endif
 }

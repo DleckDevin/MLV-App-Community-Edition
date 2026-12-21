@@ -46,7 +46,9 @@ void CUpdaterDialog::checkUpdate( void )
     if( !_updater.isUpdateAvailable() )
     {
         accept();
-        if (!_silent)
+        if( !_silent && !_updater.checkSucceeded() )
+            QMessageBox::warning( this, tr( "Update check failed" ), tr( "Could not verify the release list. Please try again later." ) );
+        else if( !_silent )
             QMessageBox::information(this, tr("No update available"), tr("You already have the latest version of MLV App."));
         return;
     }
@@ -55,7 +57,8 @@ void CUpdaterDialog::checkUpdate( void )
     QString text;
     for (const auto& changelogItem: _updater.getUpdateChangelog())
     {
-        text.append("<b>" % changelogItem.versionString % "</b>" % "\r\n\r\n" % changelogItem.versionChanges % "<p></p>" % "\r\n\r\n" );
+        text.append( "<b>" % changelogItem.versionString.toHtmlEscaped() % "</b>" % "\r\n\r\n" %
+                     changelogItem.versionChanges.toHtmlEscaped() % "<p></p>" % "\r\n\r\n" );
     }
     //ui->changeLogViewer->setMarkdown( text ); //Just for Qt5.14+
     // ////
@@ -67,6 +70,7 @@ void CUpdaterDialog::checkUpdate( void )
     std::stringstream markdownInput( text.toStdString() );
     std::string htmlOutput = parser->Parse( markdownInput );
     // ////
+    ui->changeLogViewer->setTextInteractionFlags( Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard );
     ui->changeLogViewer->setText( QString::fromStdString( htmlOutput ) );
 
     _latestUpdateUrl = _updater.getUpdateChangelog().front().versionUpdateUrl;

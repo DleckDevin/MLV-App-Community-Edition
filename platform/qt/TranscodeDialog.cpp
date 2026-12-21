@@ -6,12 +6,15 @@
  */
 
 #include "TranscodeDialog.h"
+#include "ClipFiles.h"
 #include "ui_TranscodeDialog.h"
 
 #include <QDir>
 #include <QFileDialog>
 #include <QDebug>
 #include <QProcess>
+#include <QMessageBox>
+#include <QTemporaryDir>
 #include <QSettings>
 
 //Constructor
@@ -152,6 +155,7 @@ void TranscodeDialog::on_pushButtonTranscode_clicked()
     if( folderName.length() == 0 ) return;
     m_lastTargetPath = folderName;
     m_importList.clear();
+    QStringList failures;
 
     //For all clips
     for( int i = 0; i < ui->treeWidget->topLevelItemCount(); i++ )
@@ -180,7 +184,17 @@ void TranscodeDialog::on_pushButtonTranscode_clicked()
         }
 
         //Output
-        args << "-o" << folderName + "/" + ui->treeWidget->topLevelItem(i)->text(2);
+        const QString name = ui->treeWidget->topLevelItem(i)->text(2);
+        const QString target = QDir( folderName ).filePath( name );
+        QTemporaryDir workspace( folderName + "/.MLVApp-transcode-XXXXXX" );
+        if( !workspace.isValid() || QFileInfo( name ).fileName() != name ||
+            !name.endsWith( ".mlv", Qt::CaseInsensitive ) || QFileInfo::exists( target ) )
+        {
+            failures.append( target );
+            continue;
+        }
+        const QString staged = workspace.filePath( name );
+        args << "-o" << staged;
 
         //Compress
         if( ui->checkBoxCompress->isChecked() )
@@ -229,10 +243,11 @@ void TranscodeDialog::on_pushButtonTranscode_clicked()
         }
 
         qDebug() << command << args;
-        QProcess process;
-        process.execute( command, args );
-
-        m_importList.append( QString( "%1/%2" ).arg( folderName ).arg( ui->treeWidget->topLevelItem(i)->text(2) ) );
+        if( QProcess::execute( command, args ) == 0 && QFileInfo( staged ).size() > 0 && ClipFiles::rename( staged, target ).isEmpty() )
+            m_importList.append( target );
+        else failures.append( target );
     }
+    if( !failures.isEmpty() ) QMessageBox::warning( this, tr( "Transcode" ),
+        tr( "Could not create these files. Check the converter and existing destinations:\n%1" ).arg( failures.join( '\n' ) ) );
     close();
 }

@@ -98,17 +98,19 @@ AVEncoder_t * initAVEncoder(int width, int height, int codec, int colourSpace, d
     return encoder;
 }
 
-void freeAVEncoder(AVEncoder_t * encoder)
+int freeAVEncoder(AVEncoder_t * encoder)
 {
     // Wait for encoding completed
     while(encoder->video_writer.status == AVAssetWriterStatusWriting){
       [NSThread sleepForTimeInterval:0.1];
     }
 
+    const int completed = encoder->video_writer.status == AVAssetWriterStatusCompleted;
     CGColorSpaceRelease(encoder->colour_space);
     CFRelease(encoder->colour_profile_data);
     free(encoder->encode_buffer);
     free(encoder);
+    return completed;
 }
 
 void beginWritingVideoFile(AVEncoder_t * encoder, char * path)

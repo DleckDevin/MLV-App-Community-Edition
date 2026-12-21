@@ -19,6 +19,7 @@ class SessionModel : public QAbstractItemModel
     Q_OBJECT
 public:
     SessionModel( QObject *parent );
+    ~SessionModel() override;
     QVariant data(const QModelIndex &index, int role) const override;
     Qt::ItemFlags flags(const QModelIndex &index) const override;
     QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
@@ -35,7 +36,7 @@ public:
     void removeRow(int row, const QModelIndex &parent);
     void clear( void );
     ReceiptSettings *receipt(int row);
-    void writeMetadataToCsv( QString fileName );
+    bool writeMetadataToCsv( const QString &fileName );
 
 private:
     QStringList m_headers;

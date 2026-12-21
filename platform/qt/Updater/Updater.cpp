@@ -8,85 +8,93 @@
 #include "Updater.h"
 #include <QByteArray>
 #include <QCollator>
+#include <QEventLoop>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QRegularExpression>
+#include <QTimer>
+#include <algorithm>
 
 static const auto naturalSortQstringComparator = [](const QString& l, const QString& r) {
     static QCollator collator;
     collator.setNumericMode(true);
     collator.setCaseSensitivity(Qt::CaseInsensitive);
-    return collator.compare(l, r) == -1;
+    return collator.compare(l, r) < 0;
 };
+
+static QString numericVersion(const QString &version)
+{
+    const QRegularExpressionMatch match = QRegularExpression( "[0-9]" ).match( version );
+    return match.hasMatch() ? version.mid( match.capturedStart() ) : QString();
+}
 
 Updater::Updater(QObject *parent, QUrl url, QString version)
     : QObject{parent}
 {
-    m_manager = new DownloadManager();
     m_url = url;
     m_version = version;
     m_downloadUrl = "";
 }
 
-Updater::~Updater()
-{
-    delete m_manager;
-}
-
 bool Updater::isUpdateAvailable( void )
 {
-    QJsonArray releases = getReleaseList();
-    if( releases.empty() )
+    m_checkSucceeded = false;
+    m_changelog.clear();
+    m_downloadUrl.clear();
+    if( m_version.isEmpty() || !m_url.isValid() || m_url.scheme().compare( "https", Qt::CaseInsensitive ) != 0 ||
+        m_url.host().compare( "api.github.com", Qt::CaseInsensitive ) != 0 ) return false;
+
+    QNetworkAccessManager manager;
+    QNetworkRequest request( m_url );
+    request.setHeader( QNetworkRequest::UserAgentHeader, QString( "MLVApp/%1" ).arg( m_version ) );
+#if QT_VERSION >= QT_VERSION_CHECK(5, 9, 0)
+    request.setAttribute( QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy );
+#endif
+    QNetworkReply *reply = manager.get( request );
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot( true );
+    connect( &timeout, &QTimer::timeout, reply, &QNetworkReply::abort );
+    connect( reply, &QNetworkReply::finished, &loop, &QEventLoop::quit );
+    timeout.start( 15000 );
+    if( !reply->isFinished() ) loop.exec( QEventLoop::ExcludeUserInputEvents );
+    if( reply->error() != QNetworkReply::NoError || reply->attribute( QNetworkRequest::HttpStatusCodeAttribute ).toInt() != 200 )
     {
+        reply->deleteLater();
         return false;
     }
-    //qDebug() << "current:" << version;
-
-    m_changelog.clear();
-    bool available = false;
-
-    foreach( QJsonValue entry, releases )
-    {
-        QString releaseTag = entry.toObject().value( "tag_name" ).toString();
-        /*qDebug() << "entry:"
-                 << releaseTag
-                 << naturalSortQstringComparator( version, releaseTag )
-                 << releaseTag.startsWith( version.at(0) );*/
-
-        if( !naturalSortQstringComparator( m_version, releaseTag ) ) continue;
-        if( !releaseTag.startsWith( m_version.at(0) ) ) continue;
-        if( !available ) m_downloadUrl = entry.toObject().value( "html_url" ).toString();
-        available = true;
-        m_changelog.push_back({ releaseTag,
-                              entry.toObject().value( "body" ).toString(),
-                              m_url.toString() });
-    }
-    return available;
+    m_checkSucceeded = readReleases( reply->readAll() );
+    reply->deleteLater();
+    return m_checkSucceeded && !m_changelog.empty();
 }
 
-QJsonArray Updater::getReleaseList( void )
+bool Updater::readReleases( const QByteArray &data )
 {
-    m_manager->doDownload( m_url );
+    const QJsonDocument doc = QJsonDocument::fromJson( data );
+    if( !doc.isArray() || m_version.isEmpty() ) return false;
+    ChangeLog changes;
+    const QString currentVersion = numericVersion( m_version );
+    if( currentVersion.isEmpty() ) return false;
 
-    while( !m_manager->isDownloadReady() )
+    const QJsonArray releases = doc.array();
+    for( const QJsonValue &entry : releases )
     {
-        qApp->processEvents();
+        if( !entry.isObject() ) continue;
+        const QJsonObject release = entry.toObject();
+        const QString tag = release.value( "tag_name" ).toString();
+        const QUrl page( release.value( "html_url" ).toString() );
+        const QString releaseVersion = numericVersion( tag );
+        if( tag.isEmpty() || releaseVersion.isEmpty() || !page.isValid() ||
+            page.scheme().compare( "https", Qt::CaseInsensitive ) != 0 ||
+            page.host().compare( "github.com", Qt::CaseInsensitive ) != 0 ||
+            release.value( "draft" ).toBool() || release.value( "prerelease" ).toBool() ) continue;
+        if( !naturalSortQstringComparator( currentVersion, releaseVersion ) ) continue;
+        changes.push_back( { tag, release.value( "body" ).toString(), page.toString() } );
     }
-
-    QString fileName = QString( "%1/releases" ).arg( QCoreApplication::applicationDirPath() );
-    QFile file( fileName );
-    if( !file.open( QIODevice::ReadOnly | QIODevice::Text ) )
-    {
-        qDebug() << "open paths json file failed.";
-        QJsonArray a;
-        return a;
-    }
-    QJsonDocument doc = QJsonDocument::fromJson( file.readAll() );
-    file.close();
-
-    /* JSON is invalid */
-    if (doc.isNull()) {
-        qDebug() << "paths json file invalid.";
-        QJsonArray a;
-        return a;
-    }
-
-    return doc.array();
+    std::sort( changes.begin(), changes.end(), []( const Updater::VersionEntry &left, const Updater::VersionEntry &right ) {
+        return naturalSortQstringComparator( numericVersion( right.versionString ), numericVersion( left.versionString ) );
+    } );
+    m_changelog.swap( changes );
+    m_downloadUrl = m_changelog.empty() ? QString() : m_changelog.front().versionUpdateUrl;
+    return true;
 }

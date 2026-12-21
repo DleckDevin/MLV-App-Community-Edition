@@ -189,6 +189,13 @@ void GradientElement::setMovable(bool on)
 //Calc both, ui numbers and viewer numbers
 void GradientElement::calcFromPoints()
 {
+    if( m_endX == m_startX )
+    {
+        m_lengthUi = fabs( m_endY - m_startY );
+        m_lengthStretched = m_lengthUi * m_stretchFactorY / m_stretchFactorX;
+        m_angleUi = m_angleStretched = m_endY > m_startY ? 180.0 : 0.0;
+        return;
+    }
     //Calc UI numbers
     double m = ( m_endY - m_startY ) / ( m_endX - m_startX );
     m_lengthUi = sqrt( pow( m_endX - m_startX, 2 ) + pow( m_endY - m_startY, 2 ) );

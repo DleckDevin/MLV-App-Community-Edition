@@ -41,22 +41,46 @@
 
 #include "DownloadManager.h"
 
+#include <QDir>
+#include <QSaveFile>
+
 DownloadManager::DownloadManager()
 {
-    m_downloadSucess = false;
+    m_downloadSuccess = false;
     connect(&manager, SIGNAL(finished(QNetworkReply*)),
             SLOT(downloadFinished(QNetworkReply*)));
 }
 
-void DownloadManager::doDownload(const QUrl &url)
+bool DownloadManager::isTrustedUrl(const QUrl &url)
 {
-    QNetworkRequest request(url);
+    if( !url.isValid() || url.scheme().compare( "https", Qt::CaseInsensitive ) != 0 ) return false;
+    const QString host = url.host().toLower();
+    return host == "api.github.com" || host == "raw.githubusercontent.com";
+}
 
-    QSslConfiguration conf = request.sslConfiguration();
-    conf.setPeerVerifyMode(QSslSocket::VerifyNone);
-    request.setSslConfiguration(conf);
+void DownloadManager::doDownload(const QUrl &url, const QString &destinationDirectory)
+{
+    m_downloadSuccess = false;
+    if( !isTrustedUrl( url ) ) return;
+
+    QNetworkRequest request(url);
+    QString userAgent = QCoreApplication::applicationName();
+    if( userAgent.isEmpty() ) userAgent = "MLVApp";
+    if( !QCoreApplication::applicationVersion().isEmpty() )
+        userAgent += "/" + QCoreApplication::applicationVersion();
+    request.setHeader( QNetworkRequest::UserAgentHeader, userAgent );
+#if QT_VERSION >= QT_VERSION_CHECK(5, 9, 0)
+    request.setAttribute( QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy );
+#endif
 
     QNetworkReply *reply = manager.get(request);
+    const QString targetDirectory = destinationDirectory.isEmpty()
+        ? QString()
+        : QDir( destinationDirectory ).absolutePath();
+    reply->setProperty( "destinationPath", targetDirectory.isEmpty()
+        ? QString()
+        : QDir( targetDirectory ).filePath( saveFileName( url ) ) );
+    QTimer::singleShot( 15000, reply, &QNetworkReply::abort );
 
     currentDownloads.append(reply);
 }
@@ -84,7 +108,7 @@ QString DownloadManager::saveFileName(const QUrl &url)
 
 bool DownloadManager::saveToDisk(const QString &filename, QIODevice *data)
 {
-    QFile file(filename);
+    QSaveFile file(filename);
     if (!file.open(QIODevice::WriteOnly)) {
         fprintf(stderr, "Could not open %s for writing: %s\n",
                 qPrintable(filename),
@@ -92,8 +116,8 @@ bool DownloadManager::saveToDisk(const QString &filename, QIODevice *data)
         return false;
     }
 
-    file.write(data->readAll());
-    file.close();
+    const QByteArray payload = data->readAll();
+    if( file.write( payload ) != payload.size() || !file.commit() ) return false;
 
     return true;
 }
@@ -105,7 +129,7 @@ bool DownloadManager::isDownloadReady()
 
 bool DownloadManager::downloadSuccess()
 {
-    return m_downloadSucess;
+    return m_downloadSuccess;
 }
 
 void DownloadManager::execute()
@@ -132,19 +156,24 @@ void DownloadManager::execute()
 void DownloadManager::downloadFinished(QNetworkReply *reply)
 {
     QUrl url = reply->url();
-    if (reply->error()) {
+    const int statusCode = reply->attribute( QNetworkRequest::HttpStatusCodeAttribute ).toInt();
+    if (reply->error() || !isTrustedUrl( url ) || ( statusCode != 0 && ( statusCode < 200 || statusCode >= 300 ) ) ) {
         fprintf(stderr, "Download of %s failed: %s\n",
                 url.toEncoded().constData(),
                 qPrintable(reply->errorString()));
-        m_downloadSucess = false;
+        m_downloadSuccess = false;
     } else {
-        QString filename = saveFileName(url);
+        QString filename = reply->property( "destinationPath" ).toString();
+        if( filename.isEmpty() ) filename = saveFileName(url);
+        const QFileInfo targetInfo( filename );
+        if( !targetInfo.absoluteDir().exists() ) targetInfo.absoluteDir().mkpath( "." );
         if (saveToDisk(filename, reply))
         {
             /*printf("Download of %s succeded (saved to %s)\n",
                    url.toEncoded().constData(), qPrintable(filename));*/
-            m_downloadSucess = true;
+            m_downloadSuccess = true;
         }
+        else m_downloadSuccess = false;
     }
 
     currentDownloads.removeAll(reply);

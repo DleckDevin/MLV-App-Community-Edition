@@ -61,6 +61,22 @@ public:
     darkPalette.setColor(QPalette::HighlightedText,Qt::white);
     darkPalette.setColor(QPalette::Disabled,QPalette::HighlightedText,QColor(127,127,127));
 
+    darkPalette.setColor(QPalette::Window, QColor("#15181d"));
+    darkPalette.setColor(QPalette::WindowText, QColor("#e8ecf2"));
+    darkPalette.setColor(QPalette::Base, QColor("#111419"));
+    darkPalette.setColor(QPalette::AlternateBase, QColor("#1b2028"));
+    darkPalette.setColor(QPalette::Text, QColor("#e8ecf2"));
+    darkPalette.setColor(QPalette::Button, QColor("#252b35"));
+    darkPalette.setColor(QPalette::ButtonText, QColor("#e8ecf2"));
+    darkPalette.setColor(QPalette::Highlight, QColor("#4f7cff"));
+    darkPalette.setColor(QPalette::HighlightedText, QColor("#ffffff"));
+    darkPalette.setColor(QPalette::Mid, QColor("#657080"));
+    darkPalette.setColor(QPalette::Dark, QColor("#0d1014"));
+    darkPalette.setColor(QPalette::Shadow, QColor("#090b0e"));
+
+    QFont applicationFont = QApplication::font();
+    if( applicationFont.pointSizeF() < 9.0 ) applicationFont.setPointSizeF( 9.0 );
+    qApp->setFont( applicationFont );
     qApp->setPalette(darkPalette);
     // loadstylesheet
 #ifdef WIN32

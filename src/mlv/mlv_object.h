@@ -16,6 +16,8 @@
 #define MLV_FRAME_NOT_CACHED 0
 #define MLV_FRAME_IS_CACHED 1
 #define MLV_FRAME_BEING_CACHED 2
+#define MLV_FRAME_INVALIDATED 3
+#define MLV_FRAME_FAILED 4
 
 /* Struct of index of video and audio frames for quick access */
 typedef struct
@@ -30,7 +32,7 @@ typedef struct
 } frame_index_t;
 
 /* MLV App map file header (.MAPP) */
-#define MAPP_VERSION 3
+#define MAPP_VERSION 5
 typedef struct {
     uint8_t     fileMagic[4];  /* MAPP */
     uint64_t    mapp_size;     /* total MAPP file size */
@@ -41,6 +43,8 @@ typedef struct {
     uint32_t    vers_blocks;   /* total VERS blocks */
     uint64_t    audio_size;    /* total size of audio data in bytes */
     uint64_t    df_offset;     /* offset to the dark frame location */
+    uint32_t    chunks;
+    mlv_curv_hdr_t curve;
 } mapp_header_t;
 
 /* Struct for MLV handling */
@@ -59,6 +63,7 @@ typedef struct {
     pthread_mutex_t * main_file_mutex; /* One for each file */
     pthread_mutex_t g_mutexFind; /* 'g' mutexes should prevent pink frames */
     pthread_mutex_t g_mutexCount;
+    pthread_cond_t cache_changed;
 
     /* For access to MLV headers */
     mlv_file_hdr_t    MLVI;
@@ -79,7 +84,7 @@ typedef struct {
     mlv_vidf_hdr_t    VIDF; /* One of many VIDFs(don't know if they're different) */
     mlv_audf_hdr_t    AUDF; /* Last AUDF header read */
 
-    char INFO_STRING[256]; /* String stored in INFO block */
+    frame_index_t info_index;
 
     /* camid for cameras not listed in database */
     camera_id_t       camid;
@@ -93,6 +98,7 @@ typedef struct {
 
     /* CURV block lookup table for linearising encoded values */
     uint16_t * linearise_lut;
+    mlv_curv_hdr_t CURV;
 
     /* Video info */
     double      real_frame_rate; /* ...Because framerate is not explicitly stored in the file */
@@ -100,6 +106,7 @@ typedef struct {
     uint32_t    frames;          /* Number of frames */
     uint32_t    frame_size;      /* NOT counting compression factor */
     int         compression_type;  /* mcraw compression type. legacy/binned: 6, default: 7 */
+    uint64_t    mcraw_data_end;
     frame_index_t * video_index;
 
     /* Audio info */

@@ -8,6 +8,7 @@
 #include "cube_lut.h"
 #include <stdlib.h>
 #include <stdio.h>
+#include <math.h>
 #ifdef __APPLE__
 #include <dispatch/dispatch.h>
 #endif
@@ -22,6 +23,21 @@
 #define MAX(X, Y) (((X) > (Y)) ? (X) : (Y))
 #define LIMIT16(X) MAX(MIN(X, 65535), 0)
 
+static inline uint32_t lut_floor_index(float coordinate, uint32_t dimension)
+{
+    if (!(coordinate > 0.0f)) return 0;
+    if (coordinate >= (float)(dimension - 1)) return dimension - 1;
+    return (uint32_t)coordinate;
+}
+
+static inline uint16_t lut_mix_value(uint16_t input, float output, float factor1, float factor2)
+{
+    float value = input * factor2 + output * 65535.0f * factor1;
+    if (!(value > 0.0f)) return 0;
+    if (value >= 65535.0f) return 65535;
+    return (uint16_t)(value + 0.5f);
+}
+
 //Switch here between trilinear and tetrahedral interpolation
 //#define USE_TRILIN_INT
 
@@ -30,7 +46,7 @@
 // //////////////
 //Interpolation functions
 #if QT_NO_DEBUG
-inline float lerp(float x, float x1, float x2, float q00, float q01) {
+static inline float lerp(float x, float x1, float x2, float q00, float q01) {
 #else
 float lerp(float x, float x1, float x2, float q00, float q01) {
 #endif
@@ -38,14 +54,14 @@ float lerp(float x, float x1, float x2, float q00, float q01) {
     else return ( ( ( x2 - x ) / ( x2 - x1 ) ) * q00 ) + ( ( ( x - x1 ) / ( x2 - x1 ) ) * q01 );
 }
 
-inline float biLerp(float x, float y, float q11, float q12, float q21, float q22, float x1, float x2, float y1, float y2) {
+static inline float biLerp(float x, float y, float q11, float q12, float q21, float q22, float x1, float x2, float y1, float y2) {
   float r1 = lerp(x, x1, x2, q11, q21);
   float r2 = lerp(x, x1, x2, q12, q22);
 
   return lerp(y, y1, y2, r1, r2);
 }
 
-inline float triLerp(float x, float y, float z, float q000, float q001, float q010, float q011, float q100, float q101, float q110, float q111, float x1, float x2, float y1, float y2, float z1, float z2) {
+static inline float triLerp(float x, float y, float z, float q000, float q001, float q010, float q011, float q100, float q101, float q110, float q111, float x1, float x2, float y1, float y2, float z1, float z2) {
   float x00 = lerp(x, x1, x2, q000, q100);
   float x10 = lerp(x, x1, x2, q010, q110);
   float x01 = lerp(x, x1, x2, q001, q101);
@@ -61,7 +77,7 @@ inline float triLerp(float x, float y, float z, float q000, float q001, float q0
 lut_t * init_lut( void )
 {
     lut_t *lut = calloc( 1, sizeof( lut_t ) );
-    lut->intensity = 100;
+    if( lut ) lut->intensity = 100;
     return lut;
 }
 
@@ -75,17 +91,37 @@ void free_lut(lut_t *lut)
     }
 }
 
-//Load the LUT
+static int allocate_lut( lut_t *lut, unsigned int dimension, int is3d, uint32_t *size )
+{
+    if( lut->cube || dimension < 2 || dimension > UINT16_MAX ) return 0;
+    uint64_t count = (uint64_t)dimension * 3;
+    if( is3d ) count *= (uint64_t)dimension * dimension;
+    if( count > UINT32_MAX || count > SIZE_MAX / sizeof(float) ) return 0;
+    lut->cube = malloc( count * sizeof(float) );
+    if( !lut->cube ) return 0;
+    lut->dimension = dimension;
+    lut->is3d = is3d;
+    *size = count;
+    return 1;
+}
+
 int load_lut( lut_t *lut, char *filename, char *error_message )
 {
+    if( !lut || !error_message ) return -1;
+    unload_lut( lut );
+    unsigned int dimension;
     unsigned int i = 0;
     char line[250];
     uint32_t lut_size = 0;
     float r, g, b;
     float inMin, inMax;
 
-    FILE *fp;
-    fp = fopen( filename, "r" );
+    FILE *fp = filename ? fopen( filename, "r" ) : NULL;
+    if( !fp )
+    {
+        sprintf( error_message, "Cannot open LUT file." );
+        return -1;
+    }
 
     //Settings standard parameters, which mustn't be in cube file
     for( int i = 0; i < 3; i++ )
@@ -103,35 +139,26 @@ int load_lut( lut_t *lut, char *filename, char *error_message )
 #endif
             continue;
         }
-        else if( sscanf(line, "TITLE%*[ \t]%[^\n]", lut->title ) == 1) //Title is set
+        else if( sscanf(line, "TITLE%*[ \t]%199[^\n]", lut->title ) == 1)
         {
 #ifndef STDOUT_SILENT
             printf("TITLE %s\n", lut->title);
 #endif
             continue;
         }
-        else if( sscanf(line, "LUT_1D_SIZE%*[ \t]%hu%*[^\n]", &lut->dimension) == 1) //LUT is 1D
+        else if( sscanf(line, "LUT_1D_SIZE%*[ \t]%9u", &dimension) == 1)
         {
-#ifndef STDOUT_SILENT
-            printf("LUT_1D_SIZE %u\n", lut->dimension);
-#endif
-            lut_size = lut->dimension * 3;
-            lut->is3d = 0;
-            lut->cube = malloc( lut_size * sizeof( float ) );
+            if( !allocate_lut( lut, dimension, 0, &lut_size ) ) goto invalid_lut;
             continue;
         }
-        else if( sscanf(line, "LUT_3D_SIZE%*[ \t]%hu%*[^\n]", &lut->dimension) == 1) //LUT is 3D
+        else if( sscanf(line, "LUT_3D_SIZE%*[ \t]%9u", &dimension) == 1)
         {
-#ifndef STDOUT_SILENT
-            printf("LUT_3D_SIZE %u\n", lut->dimension);
-#endif
-            lut_size = (uint32_t)lut->dimension * (uint32_t)lut->dimension * (uint32_t)lut->dimension * 3;
-            lut->is3d = 1;
-            lut->cube = malloc( lut_size * sizeof( float ) );
+            if( !allocate_lut( lut, dimension, 1, &lut_size ) ) goto invalid_lut;
             continue;
         }
         else if( sscanf(line, "%f%*[ \t]%f%*[ \t]%f%*[^\n]", &r, &g, &b ) == 3) //Read data
         {
+            if( !isfinite(r) || !isfinite(g) || !isfinite(b) ) goto invalid_lut;
             if(!lut_size || i >= lut_size) //File with invalid header or file is too long
             {
                 sprintf(error_message, "File with invalid header or file is too long.");
@@ -164,32 +191,41 @@ int load_lut( lut_t *lut, char *filename, char *error_message )
 #endif
             continue;
         }
-        else if( sscanf(line, "LUT_1D_INPUT_RANGE%*[ \t]%f%*[ \t]%f%*[^\n]", &inMin, &inMax) == 2) //Read input range values (Resolve created), do nothing with it, because it is not in the specs
+        else if( sscanf(line, "LUT_1D_INPUT_RANGE%*[ \t]%f%*[ \t]%f%*[^\n]", &inMin, &inMax) == 2) //Read input range values (Resolve created)
         {
+            if( !isfinite(inMin) || !isfinite(inMax) || inMax <= inMin ) goto invalid_lut;
+            for( int channel = 0; channel < 3; ++channel )
+            {
+                lut->domain_min[channel] = inMin;
+                lut->domain_max[channel] = inMax;
+            }
 #ifndef STDOUT_SILENT
-            printf("LUT_1D_INPUT_RANGE %f %f\n", &inMin, &inMax);
+            printf("LUT_1D_INPUT_RANGE %f %f\n", inMin, inMax);
 #endif
             continue;
         }
-        else if( sscanf(line, "LUT_3D_INPUT_RANGE%*[ \t]%f%*[ \t]%f%*[^\n]", &inMin, &inMax) == 2) //Read input range values (Resolve created), do nothing with it, because it is not in the specs
+        else if( sscanf(line, "LUT_3D_INPUT_RANGE%*[ \t]%f%*[ \t]%f%*[^\n]", &inMin, &inMax) == 2) //Read input range values (Resolve created)
         {
+            if( !isfinite(inMin) || !isfinite(inMax) || inMax <= inMin ) goto invalid_lut;
+            for( int channel = 0; channel < 3; ++channel )
+            {
+                lut->domain_min[channel] = inMin;
+                lut->domain_max[channel] = inMax;
+            }
 #ifndef STDOUT_SILENT
-            printf("LUT_3D_INPUT_RANGE %f %f\n", &inMin, &inMax);
+            printf("LUT_3D_INPUT_RANGE %f %f\n", inMin, inMax);
 #endif
             continue;
         }
-        else //Invalid file
-        {
-            sprintf(error_message, "Invalid file.");
-#ifndef STDOUT_SILENT
-            printf("%s\n", error_message);
-#endif
-            unload_lut( lut );
-            fclose( fp );
-            return -2;
-        }
+        else goto invalid_lut;
     }
 
+    if( !lut_size || ferror( fp ) ) goto invalid_lut;
+    for( int channel = 0; channel < 3; ++channel )
+    {
+        float range = lut->domain_max[channel] - lut->domain_min[channel];
+        if( !isfinite(range) || range <= 0 ) goto invalid_lut;
+    }
     if(i < lut_size) //File is too short
     {
         sprintf(error_message, "File too short.");
@@ -203,14 +239,22 @@ int load_lut( lut_t *lut, char *filename, char *error_message )
 
     fclose( fp );
     return 0;
+
+invalid_lut:
+    sprintf( error_message, "Invalid or unsupported LUT file." );
+    unload_lut( lut );
+    fclose( fp );
+    return -2;
 }
 
 //Unload the LUT
 void unload_lut( lut_t *lut )
 {
     if( !lut ) return;
-    if( lut->dimension == 0 ) return;
-    if( lut->cube ) free( lut->cube );
+    free( lut->cube );
+    lut->cube = NULL;
+    lut->title[0] = '\0';
+    lut->is3d = 0;
     lut->dimension = 0;
 }
 
@@ -226,9 +270,9 @@ void apply_lut(lut_t *lut, int width, int height, uint16_t *image)
     const uint32_t dim = lut->dimension;
     const uint32_t dim2 = dim * dim;
     const float *cube = lut->cube;
-    const float factorA = ( lut->dimension - 1 ) / 65536.0 / ( lut->domain_max[0] - lut->domain_min[0] );
-    const float factorB = ( lut->dimension - 1 ) / 65536.0 / ( lut->domain_max[1] - lut->domain_min[1] );
-    const float factorC = ( lut->dimension - 1 ) / 65536.0 / ( lut->domain_max[2] - lut->domain_min[2] );
+    const float scaleA = ( lut->dimension - 1 ) / ( lut->domain_max[0] - lut->domain_min[0] );
+    const float scaleB = ( lut->dimension - 1 ) / ( lut->domain_max[1] - lut->domain_min[1] );
+    const float scaleC = ( lut->dimension - 1 ) / ( lut->domain_max[2] - lut->domain_min[2] );
 
     const size_t stride_g = (size_t)dim * 3;
     const size_t stride_b = (size_t)dim2 * 3;
@@ -249,23 +293,16 @@ void apply_lut(lut_t *lut, int width, int height, uint16_t *image)
         {
             for (int x = 0; x < width; x++, pix += 3)
             {
-                float red   = ( pix[0] * factorA ) - lut->domain_min[0];
-                float green = ( pix[1] * factorB ) - lut->domain_min[1];
-                float blue  = ( pix[2] * factorC ) - lut->domain_min[2];
+                float red   = ( (float)pix[0] / 65535.0f - lut->domain_min[0] ) * scaleA;
+                float green = ( (float)pix[1] / 65535.0f - lut->domain_min[1] ) * scaleB;
+                float blue  = ( (float)pix[2] / 65535.0f - lut->domain_min[2] ) * scaleC;
 
-                uint16_t r0 = (uint16_t)red;
-                uint16_t g0 = (uint16_t)green;
-                uint16_t b0 = (uint16_t)blue;
-                uint16_t r1 = r0 + 1;
-                uint16_t g1 = g0 + 1;
-                uint16_t b1 = b0 + 1;
-
-                if( r0 >= lut->dimension ) r0 = lut->dimension - 1;
-                if( g0 >= lut->dimension ) g0 = lut->dimension - 1;
-                if( b0 >= lut->dimension ) b0 = lut->dimension - 1;
-                if( r1 >= lut->dimension ) r1 = lut->dimension - 1;
-                if( g1 >= lut->dimension ) g1 = lut->dimension - 1;
-                if( b1 >= lut->dimension ) b1 = lut->dimension - 1;
+                uint32_t r0 = lut_floor_index(red, dim);
+                uint32_t g0 = lut_floor_index(green, dim);
+                uint32_t b0 = lut_floor_index(blue, dim);
+                uint32_t r1 = (r0 + 1 < dim) ? r0 + 1 : r0;
+                uint32_t g1 = (g0 + 1 < dim) ? g0 + 1 : g0;
+                uint32_t b1 = (b0 + 1 < dim) ? b0 + 1 : b0;
 
                 float pix00 = cube[r0 * 3 + 0];
                 float pix01 = cube[r1 * 3 + 0];
@@ -278,9 +315,9 @@ void apply_lut(lut_t *lut, int width, int height, uint16_t *image)
                 float b = lerp( green, g0, g1, pix10, pix11 );
                 float c = lerp( blue,  b0, b1, pix20, pix21 );
 
-                pix[0] = pix[0] * factor2 + LIMIT16( a * 65535.0 ) * factor1;
-                pix[1] = pix[1] * factor2 + LIMIT16( b * 65535.0 ) * factor1;
-                pix[2] = pix[2] * factor2 + LIMIT16( c * 65535.0 ) * factor1;
+                pix[0] = lut_mix_value(pix[0], a, factor1, factor2);
+                pix[1] = lut_mix_value(pix[1], b, factor1, factor2);
+                pix[2] = lut_mix_value(pix[2], c, factor1, factor2);
             }
         }
         else
@@ -288,23 +325,16 @@ void apply_lut(lut_t *lut, int width, int height, uint16_t *image)
 #ifdef USE_TRILIN_INT
             for (int x = 0; x < width; x++, pix += 3)
             {
-                float red   = ( pix[0] * factorA ) - lut->domain_min[0];
-                float green = ( pix[1] * factorB ) - lut->domain_min[1];
-                float blue  = ( pix[2] * factorC ) - lut->domain_min[2];
+                float red   = ( (float)pix[0] / 65535.0f - lut->domain_min[0] ) * scaleA;
+                float green = ( (float)pix[1] / 65535.0f - lut->domain_min[1] ) * scaleB;
+                float blue  = ( (float)pix[2] / 65535.0f - lut->domain_min[2] ) * scaleC;
 
-                uint16_t r0 = (uint16_t)red;
-                uint16_t g0 = (uint16_t)green;
-                uint16_t b0 = (uint16_t)blue;
-                uint16_t r1 = r0 + 1;
-                uint16_t g1 = g0 + 1;
-                uint16_t b1 = b0 + 1;
-
-                if( r0 >= lut->dimension ) r0 = lut->dimension - 1;
-                if( g0 >= lut->dimension ) g0 = lut->dimension - 1;
-                if( b0 >= lut->dimension ) b0 = lut->dimension - 1;
-                if( r1 >= lut->dimension ) r1 = lut->dimension - 1;
-                if( g1 >= lut->dimension ) g1 = lut->dimension - 1;
-                if( b1 >= lut->dimension ) b1 = lut->dimension - 1;
+                uint32_t r0 = lut_floor_index(red, dim);
+                uint32_t g0 = lut_floor_index(green, dim);
+                uint32_t b0 = lut_floor_index(blue, dim);
+                uint32_t r1 = (r0 + 1 < dim) ? r0 + 1 : r0;
+                uint32_t g1 = (g0 + 1 < dim) ? g0 + 1 : g0;
+                uint32_t b1 = (b0 + 1 < dim) ? b0 + 1 : b0;
 
                 for( int i = 0; i < 3; i++ )
                 {
@@ -318,29 +348,22 @@ void apply_lut(lut_t *lut, int width, int height, uint16_t *image)
                     float q111 = cube[LUT3D_INDEX(r1, g1, b1, dim, dim2) + i];
 
                     float out = triLerp(red, green, blue, q000, q001, q010, q011, q100, q101, q110, q111, r0, r1, g0, g1, b0, b1);
-                    pix[i] = LIMIT16( out * 65535.0 );
+                    pix[i] = lut_mix_value(pix[i], out, factor1, factor2);
                 }
             }
 #else
             for (int x = 0; x < width; x++, pix += 3)
             {
-                float red   = ( pix[0] * factorA ) - lut->domain_min[0];
-                float green = ( pix[1] * factorB ) - lut->domain_min[1];
-                float blue  = ( pix[2] * factorC ) - lut->domain_min[2];
+                float red   = ( (float)pix[0] / 65535.0f - lut->domain_min[0] ) * scaleA;
+                float green = ( (float)pix[1] / 65535.0f - lut->domain_min[1] ) * scaleB;
+                float blue  = ( (float)pix[2] / 65535.0f - lut->domain_min[2] ) * scaleC;
 
-                uint16_t r0 = (uint16_t)red;
-                uint16_t g0 = (uint16_t)green;
-                uint16_t b0 = (uint16_t)blue;
-                uint16_t r1 = r0 + 1;
-                uint16_t g1 = g0 + 1;
-                uint16_t b1 = b0 + 1;
-
-                if( r0 >= lut->dimension ) r0 = lut->dimension - 1;
-                if( g0 >= lut->dimension ) g0 = lut->dimension - 1;
-                if( b0 >= lut->dimension ) b0 = lut->dimension - 1;
-                if( r1 >= lut->dimension ) r1 = lut->dimension - 1;
-                if( g1 >= lut->dimension ) g1 = lut->dimension - 1;
-                if( b1 >= lut->dimension ) b1 = lut->dimension - 1;
+                uint32_t r0 = lut_floor_index(red, dim);
+                uint32_t g0 = lut_floor_index(green, dim);
+                uint32_t b0 = lut_floor_index(blue, dim);
+                uint32_t r1 = (r0 + 1 < dim) ? r0 + 1 : r0;
+                uint32_t g1 = (g0 + 1 < dim) ? g0 + 1 : g0;
+                uint32_t b1 = (b0 + 1 < dim) ? b0 + 1 : b0;
 
                 red   -= (float)r0;
                 blue  -= (float)b0;
@@ -425,7 +448,7 @@ void apply_lut(lut_t *lut, int width, int height, uint16_t *image)
                 for( uint8_t i = 0; i < 3; i++ )
                 {
                     float out = (float)((w0 * v0[i]) + (w1 * v1[i]) + (w2 * v2[i]) + (w3 * v3[i]));
-                    pix[i] = pix[i] * factor2 + LIMIT16( out * 65535.0 ) * factor1;
+                    pix[i] = lut_mix_value(pix[i], out, factor1, factor2);
                 }
             }
 #endif

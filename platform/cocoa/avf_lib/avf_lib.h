@@ -52,6 +52,6 @@ void addFrameToVideoFile8bit(AVEncoder_t * encoder, uint8_t * frame);
 void endWritingVideoFile(AVEncoder_t * encoder);
 
 /* Done */
-void freeAVEncoder(AVEncoder_t * encoder);
+int freeAVEncoder(AVEncoder_t * encoder);
 
 #endif

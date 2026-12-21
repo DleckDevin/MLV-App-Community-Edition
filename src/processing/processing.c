@@ -469,7 +469,7 @@ void processing_update_matrices(processingObject_t * processing)
                       id_matrix,
                       processing->final_matrix );
 
-    /* Exposure, done here if smaller than 0, or no tonemapping - else done at gamma function */
+    /* Exposure, done here if smaller than 0; else done at gamma function */
     if (processing->exposure_stops < 0.0)
     {
         double exposure_factor = pow(2.0, processing->exposure_stops);
@@ -549,8 +549,8 @@ void processing_update_matrices_gradient(processingObject_t * processing)
                       id_matrix,
                       final_matrix );
 
-    /* Exposure, done here if smaller than 0, or no tonemapping - else done at gamma function */
-    if ((processing->exposure_stops + processing->gradient_exposure_stops) < 0.0 || processing->tonemap_function == 0)
+    /* Exposure, done here if smaller than 0; else done at gamma function */
+    if ((processing->exposure_stops + processing->gradient_exposure_stops) < 0.0)
     {
         double exposure_factor = pow(2.0, (processing->exposure_stops + processing->gradient_exposure_stops));
         for (int i = 0; i < 9; ++i) final_matrix[i] *= exposure_factor;

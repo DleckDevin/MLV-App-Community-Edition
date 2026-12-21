@@ -7,16 +7,12 @@
 
 #include "RenameDialog.h"
 #include "ui_RenameDialog.h"
-#include <QtGlobal>
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-#include <QRegExpValidator>
-#else
-#include <QRegularExpressionValidator>
-#endif
+#include <QFileInfo>
 
 RenameDialog::RenameDialog(QWidget *parent, QString clipName) :
     QDialog(parent),
-    ui(new Ui::RenameDialog)
+    ui(new Ui::RenameDialog),
+    m_extension( QFileInfo( clipName ).suffix() )
 {
     ui->setupUi(this);
     ui->lineEdit->setText( clipName );
@@ -34,13 +30,10 @@ QString RenameDialog::clipName()
 
 void RenameDialog::on_lineEdit_textChanged(const QString &arg1)
 {
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    QRegExp rx("*.MLV");
-    rx.setPatternSyntax(QRegExp::Wildcard);
-    ui->pushButtonRename->setEnabled( rx.exactMatch( arg1 ) );
-#else
-    QRegularExpression rx("*.MLV");
-    ui->pushButtonRename->setEnabled( rx.match( arg1 ).hasMatch() );
-#endif
+    const QFileInfo name( arg1 );
+    const QString stem = name.completeBaseName().trimmed();
+    ui->pushButtonRename->setEnabled( !stem.isEmpty() && stem != "." && stem != ".."
+        && !arg1.contains( '/' ) && !arg1.contains( '\\' ) && !arg1.contains( ':' )
+        && name.suffix().compare( m_extension, Qt::CaseInsensitive ) == 0 );
 }
 

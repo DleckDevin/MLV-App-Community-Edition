@@ -33,8 +33,8 @@ StatusDialog::~StatusDialog()
 void StatusDialog::exportStart(int numberOfJobs, uint32_t totalFrames)
 {
     m_totalTodoFrames = totalFrames;
-    m_startTime = QDateTime::currentDateTime();
-    m_secsElapsed = 0;
+    m_clock.start();
+    m_pausedDuration = 0;
     m_isLoopRunning = false;
     m_paused = false;
 
@@ -62,7 +62,14 @@ void StatusDialog::exportStart(int numberOfJobs, uint32_t totalFrames)
 void StatusDialog::setJobFrames(uint32_t jobFrames)
 {
     m_jobFrames = jobFrames;
-    m_jobFramesDone = -1;
+    m_jobStart = elapsedMs();
+    m_avgSecsPerFrame = 0;
+}
+
+qint64 StatusDialog::elapsedMs() const
+{
+    if( !m_clock.isValid() ) return 0;
+    return (m_paused ? m_pauseStart : m_clock.elapsed()) - m_pausedDuration;
 }
 
 //Get formatted time string
@@ -85,75 +92,43 @@ QString StatusDialog::getTimeString(double secsRemaining)
 //Get elapsed time string (for export finished notification)
 QString StatusDialog::getElapsedTimeString()
 {
-    return getTimeString( m_secsElapsed );
+    return getTimeString( elapsedMs() / 1000.0 );
 }
 
 //Draw remaining time to UI, input is todoFrames
 void StatusDialog::drawTimeFromToDoFrames(uint32_t framesToDo)
 {
-    if( framesToDo < 1 || m_jobFrames < 1 ) return;
-
-    static uint32_t prevFamesToDo = 0;
-
-    double secsGone = 0;
-    double secsPerFrame = 0;
-    static double avgSecsPerFrame = 0;
-
-    if( m_jobFramesDone == -1 )
-    {
-        m_jobStartTime = QDateTime::currentDateTime();
-        avgSecsPerFrame = 0;
-        prevFamesToDo = framesToDo;
-    }
-
-    m_jobFramesDone = prevFamesToDo - framesToDo;
-
-    if( m_jobFramesDone < 1 ) return;
-
-    QDateTime currentTime = QDateTime::currentDateTime();
-
-    secsGone = m_jobStartTime.msecsTo( currentTime ) / 1000.0;
-    secsGone = std::max( 0.0, secsGone );
-
-    secsPerFrame = secsGone / m_jobFramesDone;
-
-    if( avgSecsPerFrame <= 0.0 )
-    {
-        avgSecsPerFrame = secsPerFrame;
-    }
+    const int done = ui->progressBar->value();
+    if( done <= 0 || uint32_t( done ) > m_jobFrames ) return;
+    const qint64 elapsed = elapsedMs();
+    const double jobSecsElapsed = (elapsed - m_jobStart) / 1000.0;
+    const double secsPerFrame = jobSecsElapsed / done;
+    if( m_avgSecsPerFrame <= 0.0 ) m_avgSecsPerFrame = secsPerFrame;
 
     // Adaptive smoothing (better accuracy with less jitter)
     // Gradually smooths from 0.5 to 0.125 with every job/clip
-    double progress = static_cast<double>( m_jobFramesDone ) / m_jobFrames;
+    double progress = static_cast<double>( done ) / m_jobFrames;
     double alpha = 0.5 - ( 0.375 * progress );
 
-    avgSecsPerFrame = ( 1.0 - alpha ) * avgSecsPerFrame + alpha * secsPerFrame;
+    m_avgSecsPerFrame = ( 1.0 - alpha ) * m_avgSecsPerFrame + alpha * secsPerFrame;
 
     // Compute remaining and elapsed time
-    double jobSecsRemaining = avgSecsPerFrame * ( m_jobFrames - m_jobFramesDone );
-    jobSecsRemaining = std::max( 0.0, jobSecsRemaining );
-    double jobSecsElapsed = m_jobStartTime.msecsTo( currentTime ) / 1000.0;
-    jobSecsElapsed = std::max( 0.0, jobSecsElapsed );
+    const double jobSecsRemaining = m_avgSecsPerFrame * ( m_jobFrames - done );
 
     if( ui->totalProgressBar->isVisible() )
     {
-        double secsRemaining = avgSecsPerFrame * framesToDo;
-        secsRemaining = std::max( 0.0, secsRemaining );
-        m_secsElapsed = m_startTime.msecsTo( currentTime ) / 1000.0;
-        m_secsElapsed = std::max( 0.0, m_secsElapsed );
+        const double secsRemaining = m_avgSecsPerFrame * framesToDo;
 
         ui->labelEstimatedTime->setText(
             tr( "%1 Remaining / %2 Elapsed (Current)\n%3 Remaining / %4 Elapsed (Total)" )
                 .arg( getTimeString( jobSecsRemaining ) )
                 .arg( getTimeString( jobSecsElapsed ) )
                 .arg( getTimeString( secsRemaining ) )
-                .arg( getTimeString( m_secsElapsed ) )
+                .arg( getTimeString( elapsed / 1000.0 ) )
         );
     }
     else
     {
-        m_secsElapsed = jobSecsElapsed;
-
         ui->labelEstimatedTime->setText(
             tr( "%1 Remaining / %2 Elapsed" )
                 .arg( getTimeString( jobSecsRemaining ) )
@@ -191,11 +166,7 @@ void StatusDialog::togglePauseResume( int state )
             m_paused = false;
 
             // Subtract paused time from start time
-            QDateTime currentTime = QDateTime::currentDateTime();
-            quint64 mSeconds = m_pausedTime.msecsTo( currentTime );
-
-            m_startTime = m_startTime.addMSecs( mSeconds );
-            m_jobStartTime = m_jobStartTime.addMSecs( mSeconds );
+            m_pausedDuration += m_clock.elapsed() - m_pauseStart;
 
             ui->label->setText( ui->label->text().replace( label, "" ) );
             ui->pushButtonPause->setText( tr( "Pause" ) );
@@ -207,7 +178,7 @@ void StatusDialog::togglePauseResume( int state )
     else if( !m_paused )
     {
         m_paused = true;
-        m_pausedTime = QDateTime::currentDateTime();
+        m_pauseStart = m_clock.elapsed();
 
         ui->label->setText( ui->label->text().append( label ) );
         ui->pushButtonPause->setText( tr( "Resume" ) );

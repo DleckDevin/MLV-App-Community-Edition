@@ -38,3 +38,7 @@ osx_installer/create-dmg-master/builder/create-dmg.builder
 platform/build-*
 *build*
 .qtcreator
+
+mlvapp-qt6-linux-x86_64-*.AppImage
+
+tests/audio_mlv_test

@@ -6,6 +6,7 @@
  */
 
 #include "ColorWheel.h"
+#include "QtCompat.h"
 #include <QPainter>
 #include <QDebug>
 #include <QMouseEvent>
@@ -115,23 +116,23 @@ void ColorWheel::paintElement()
 void ColorWheel::mousePressEvent(QMouseEvent *mouse)
 {
     //Marker
-    if( ( ( mouse->localPos().x() * devicePixelRatio() ) > ( HALFSIZE - HALFHANDLESIZE + m_cursor.x() ) * devicePixelRatio() / 2 )
-     && ( ( mouse->localPos().x() * devicePixelRatio() ) < ( HALFSIZE + HALFHANDLESIZE + m_cursor.x() ) * devicePixelRatio() / 2 )
-     && ( ( mouse->localPos().y() * devicePixelRatio() ) > ( HALFSIZE - HALFHANDLESIZE + m_cursor.y() ) * devicePixelRatio() / 2 )
-     && ( ( mouse->localPos().y() * devicePixelRatio() ) < ( HALFSIZE + HALFHANDLESIZE + m_cursor.y() ) * devicePixelRatio() / 2 ) )
+    if( ( ( mouseEventPosition( mouse ).x() * devicePixelRatio() ) > ( HALFSIZE - HALFHANDLESIZE + m_cursor.x() ) * devicePixelRatio() / 2 )
+     && ( ( mouseEventPosition( mouse ).x() * devicePixelRatio() ) < ( HALFSIZE + HALFHANDLESIZE + m_cursor.x() ) * devicePixelRatio() / 2 )
+     && ( ( mouseEventPosition( mouse ).y() * devicePixelRatio() ) > ( HALFSIZE - HALFHANDLESIZE + m_cursor.y() ) * devicePixelRatio() / 2 )
+     && ( ( mouseEventPosition( mouse ).y() * devicePixelRatio() ) < ( HALFSIZE + HALFHANDLESIZE + m_cursor.y() ) * devicePixelRatio() / 2 ) )
     {
         m_cursorSelected = true;
     }
     //Reset
-    if( mouse->localPos().x() > ( ( SIZE - 32 ) / 2 )
-     && mouse->localPos().y() < ( 32 / 2 ) )
+    if( mouseEventPosition( mouse ).x() > ( ( SIZE - 32 ) / 2 )
+     && mouseEventPosition( mouse ).y() < ( 32 / 2 ) )
     {
         m_cursor = QPoint( 0, 0 );
         m_yaw = 0;
         paintElement();
     }
     //Wheel
-    if( mouse->localPos().y() > ( SIZE + BOARDERSIZE/2 ) / 2 )
+    if( mouseEventPosition( mouse ).y() > ( SIZE + BOARDERSIZE/2 ) / 2 )
     {
         m_wheelSelected = true;
     }
@@ -151,10 +152,10 @@ void ColorWheel::mouseMoveEvent(QMouseEvent *mouse)
     if( m_cursorSelected )
     {
         //Limit of marker
-        if( ( ( mouse->localPos().x() - HALFSIZE / 2 )
-            * ( mouse->localPos().x() - HALFSIZE / 2 )
-            + ( mouse->localPos().y() - HALFSIZE / 2 )
-            * ( mouse->localPos().y() - HALFSIZE / 2 ) )
+        if( ( ( mouseEventPosition( mouse ).x() - HALFSIZE / 2 )
+            * ( mouseEventPosition( mouse ).x() - HALFSIZE / 2 )
+            + ( mouseEventPosition( mouse ).y() - HALFSIZE / 2 )
+            * ( mouseEventPosition( mouse ).y() - HALFSIZE / 2 ) )
                 > ( ( ( HALFSIZE - BOARDERSIZE ) / 2 )
                   * ( ( HALFSIZE - BOARDERSIZE ) / 2 ) ) )
         {
@@ -162,8 +163,8 @@ void ColorWheel::mouseMoveEvent(QMouseEvent *mouse)
         }
 
         //Marker positioning
-        m_cursor.setX( mouse->localPos().x() * 2 - HALFSIZE );
-        m_cursor.setY( mouse->localPos().y() * 2 - HALFSIZE );
+        m_cursor.setX( mouseEventPosition( mouse ).x() * 2 - HALFSIZE );
+        m_cursor.setY( mouseEventPosition( mouse ).y() * 2 - HALFSIZE );
 
         paintElement();
     }
@@ -171,7 +172,7 @@ void ColorWheel::mouseMoveEvent(QMouseEvent *mouse)
     //turn the wheel
     if( m_wheelSelected )
     {
-        m_yaw = mouse->localPos().x() * 2 - HALFSIZE;
+        m_yaw = mouseEventPosition( mouse ).x() * 2 - HALFSIZE;
         paintElement();
     }
 }

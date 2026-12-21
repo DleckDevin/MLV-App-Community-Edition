@@ -208,8 +208,8 @@ private slots:
     void on_actionPasteReceipt_triggered();
     void on_actionNewSession_triggered();
     void on_actionOpenSession_triggered();
-    void on_actionSaveSession_triggered();
-    void on_actionSaveAsSession_triggered();
+    bool on_actionSaveSession_triggered();
+    bool on_actionSaveAsSession_triggered();
     void on_actionSaveSessionMetadata_triggered();
     void on_actionImportReceipt_triggered();
     void on_actionExportReceipt_triggered();
@@ -476,7 +476,11 @@ private:
     bool m_audioExportEnabled;
     bool m_hdrExport;
     uint32_t *m_pExportedFramesArray;
-    bool m_exportAbortPressed;
+    bool m_exportAbortPressed = false;
+    bool m_exportBatchFailed = false;
+    bool m_exportRunning = false;
+    int m_exportJobCount = 0;
+    QMetaObject::Connection m_resumeExport;
     bool m_zoomTo100Center;
     bool m_zoomModeChanged;
     bool m_playbackStopped;
@@ -490,6 +494,7 @@ private:
     QString m_externalApplicationName;
     QString m_sessionFileName;
     QString m_defaultReceiptFileName;
+    QString m_cdngStagingPath;
     ReceiptSettings *m_pReceiptClipboard;
     QVector<ReceiptSettings*> m_exportQueue;
     SessionModel* m_pModel;
@@ -508,12 +513,13 @@ private:
     int confirmAbort( void );
     void startExportPipe( QString fileName );
     void startExportCdng( QString fileName );
+    bool canReplaceExportFile( const QString &fileName ) const;
     void startExportMlv( QString fileName );
     void startExportAVFoundation( QString fileName );
     void addFileToSession( QString fileName );
     int askToSaveCurrentSession( void );
-    void openSession(QString fileNameSession );
-    void saveSession( QString fileName );
+    bool openSession(QString fileNameSession );
+    bool saveSession( QString fileName );
     void readXmlElementsFromFile(QXmlStreamReader *Rxml, ReceiptSettings *receipt , int version);
     void writeXmlElementsToFile( QXmlStreamWriter *xmlWriter, ReceiptSettings *receipt );
     void deleteSession( void );
@@ -575,6 +581,8 @@ private:
     void enableCreativeAdjustments( bool enable );
     void resultingResolution( void );
     bool isExportSequence( void );
+    uint32_t exportFrameCount( ReceiptSettings *receipt ) const;
+    bool queueBatchExports( const QString &folderName, const QString &fileEnding, const QModelIndexList &selectedClips );
     void setMarkColor(int clipNr , uint8_t mark);
     void focusPixelCheckAndInstallation( void );
     void checkFocusPixelUpdate( void );

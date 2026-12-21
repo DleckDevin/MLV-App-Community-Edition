@@ -28,8 +28,8 @@ private slots:
     void on_pushButtonOk_clicked();
 
 private:
-    void exportViaQt( void );
-    void exportDng( void );
+    bool exportViaQt( void );
+    bool exportDng( void );
 
     Ui::SingleFrameExportDialog *ui;
     mlvObject_t *m_pMlvObject;

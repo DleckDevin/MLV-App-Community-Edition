@@ -1,0 +1,25 @@
+name: Linux Qt6 Build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install compiler and Qt6
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          make g++ qmake6 qt6-base-dev qt6-multimedia-dev
+
+    - name: Configure and build
+      run: |
+        mkdir -p build-qt6
+        cd build-qt6
+        qmake6 ../platform/qt/MLVApp.pro
+        make -j"$(nproc)"
+        test -x mlvapp

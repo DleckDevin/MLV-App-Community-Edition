@@ -11,6 +11,8 @@
 #include <QAudioFormat>
 #endif
 #include <QDebug>
+#include <climits>
+#include <cmath>
 
 //Constructor
 AudioPlayback::AudioPlayback( QObject *parent )
@@ -29,15 +31,19 @@ AudioPlayback::~AudioPlayback()
 //Initialize audio engine
 void AudioPlayback::initAudioEngine( mlvObject_t *pMlvObject )
 {
-    if( !doesMlvHaveAudio( pMlvObject ) ) return;
+    resetAudioEngine();
+    if( !pMlvObject || !doesMlvHaveAudio( pMlvObject ) || !getMlvAudioData( pMlvObject ) || !getMlvAudioSize( pMlvObject )
+        || getMlvAudioSize( pMlvObject ) > INT_MAX || getMlvAudioBitsPerSample( pMlvObject ) != 16
+        || pMlvObject->WAVI.format != 1 || !getMlvSampleRate( pMlvObject ) || getMlvSampleRate( pMlvObject ) > INT_MAX
+        || !(getMlvFramerate( pMlvObject ) > 0) || !std::isfinite( getMlvFramerate( pMlvObject ) )
+        || uint64_t( getMlvAudioChannels( pMlvObject ) ) * sizeof( int16_t ) == 0
+        || getMlvAudioSize( pMlvObject ) % ( uint64_t( getMlvAudioChannels( pMlvObject ) ) * sizeof( int16_t ) ) ) return;
 
     m_audioSampleRate = getMlvSampleRate( pMlvObject );
     m_audioChannels = getMlvAudioChannels( pMlvObject );
     m_pMlvAudioData = getMlvAudioData( pMlvObject );
     m_mlvAudioSize = getMlvAudioSize( pMlvObject );
     m_mlvFrameRate = getMlvFramerate( pMlvObject );
-
-    if( m_audioEngineInitialized ) resetAudioEngine();
 
     //Set up the format, eg.
     QAudioFormat format;
@@ -54,14 +60,8 @@ void AudioPlayback::initAudioEngine( mlvObject_t *pMlvObject )
     m_pAudioOutput = new QAudioSink(format, (QObject*)this );
 #endif
 
-    m_pByteArrayAudio = new QByteArray();
-    m_pAudioStream = new QDataStream(m_pByteArrayAudio, QIODevice::ReadWrite);
-
-    for( uint64_t x = 0; x < m_mlvAudioSize; x++ )
-    {
-        (*m_pAudioStream) << m_pMlvAudioData[x];
-    }
-    m_pAudioStream->device()->seek( 0 );
+    m_pByteArrayAudio = new QByteArray( reinterpret_cast<const char *>( m_pMlvAudioData ), int( m_mlvAudioSize ) );
+    m_pAudioStream = new QDataStream( m_pByteArrayAudio, QIODevice::ReadOnly );
 #ifdef Q_OS_LINUX
     m_pAudioOutput->setBufferSize( 131072 );
 #elif defined(Q_OS_WIN)
@@ -94,8 +94,10 @@ void AudioPlayback::jumpToPos( int frame )
 {
     if( !m_audioEngineInitialized ) return;
 
-    qint64 position = 4 * (qint64)( frame * m_audioSampleRate / m_mlvFrameRate );
-    m_pAudioStream->device()->seek( position );
+    const qint64 stride = m_audioChannels * sizeof( int16_t );
+    const double sample = double( qMax( frame, 0 ) ) * m_audioSampleRate / m_mlvFrameRate;
+    const qint64 limit = m_pAudioStream->device()->size() / stride;
+    m_pAudioStream->device()->seek( sample >= limit ? limit * stride : qint64( sample ) * stride );
 }
 
 //Play audio

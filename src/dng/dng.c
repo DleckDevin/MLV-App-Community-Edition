@@ -20,11 +20,26 @@
  * Boston, MA  02110-1301, USA.
  */
 
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <stdio.h>
 #include <stdint.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#ifdef __SSSE3__
+#include <tmmintrin.h>
+#endif
+#ifdef _WIN32
+#include <io.h>
+#include <windows.h>
+#else
+#include <errno.h>
+#include <unistd.h>
+#endif
 
 #include "dng.h"
 #include "dng_tag_codes.h"
@@ -36,6 +51,7 @@
 #include "../mlv/llrawproc/llrawproc.h"
 #include "../mlv/mcraw/mcraw.h"
 #include "../mlv/macros.h"
+#include "../mlv/atomic_output.h"
 
 #define IFD0_COUNT 41
 #define EXIF_IFD_COUNT 11
@@ -45,7 +61,7 @@
 #define RATIONAL_ENTRY(a,b,c,d) (d/2), add_array(a, b, c, d)
 #define RATIONAL_ENTRY2(a,b,c,d) 1, add_rational(a, b, c, d)
 #define ARRAY_ENTRY(a,b,c,d) d, add_array(a, b, c, d)
-#define HEADER_SIZE 1536
+#define HEADER_SIZE 2048
 #define COUNT(x) ((int)(sizeof(x)/sizeof((x)[0])))
 
 #define SOFTWARE_NAME "MLV App"
@@ -53,8 +69,6 @@
 #define MAX(a,b) (((a)>(b))?(a):(b))
 #define COERCE(x,lo,hi) MAX(MIN((x),(hi)),(lo))
 #define ABS(a) ((a) > 0 ? (a) : -(a))
-#define ROR32(v,a) ((v) >> (a) | (v) << (32-(a)))
-#define ROL32(v,a) ((v) << (a) | (v) >> (32-(a)))
 #define ROR16(v,a) ((v) >> (a) | (v) << (16-(a)))
 #define ROL16(v,a) ((v) << (a) | (v) >> (16-(a)))
 #define log2(x) log((float)(x))/log(2.)
@@ -65,16 +79,94 @@
 #define FMT_SIZE "%zu"
 #endif
 
-static uint64_t file_set_pos(FILE *stream, uint64_t offset, int whence)
+static int dng_read_at(mlvObject_t *mlv_data, uint16_t chunk, uint64_t offset, void *buffer, size_t size)
 {
-#if defined(__WIN32)
-    return fseeko64(stream, offset, whence);
+    if (!size || offset > INT64_MAX || size > (uint64_t)INT64_MAX - offset) return 0;
+
+    FILE *stream = mlv_data->file[chunk];
+    size_t total = 0;
+#ifdef _WIN32
+    HANDLE source = (HANDLE)_get_osfhandle(_fileno(stream));
+    HANDLE handle = ReOpenFile(source, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0);
+    if (handle == INVALID_HANDLE_VALUE)
+    {
+        pthread_mutex_lock(mlv_data->main_file_mutex + chunk);
+        int success = fseeko64(stream, offset, SEEK_SET) == 0 && fread(buffer, size, 1, stream) == 1;
+        pthread_mutex_unlock(mlv_data->main_file_mutex + chunk);
+        return success;
+    }
+
+    LARGE_INTEGER position;
+    position.QuadPart = offset;
+    if (SetFilePointerEx(handle, position, NULL, FILE_BEGIN))
+    {
+        while (total < size)
+        {
+            DWORD request = (DWORD)MIN(size - total, MAXDWORD);
+            DWORD bytes = 0;
+            if (!ReadFile(handle, (char *)buffer + total, request, &bytes, NULL) || !bytes) break;
+            total += bytes;
+        }
+    }
+    CloseHandle(handle);
 #else
-    return fseek(stream, offset, whence);
+    int fd = fileno(stream);
+    while (total < size)
+    {
+        off_t position = (off_t)(offset + total);
+        if (position < 0 || (uint64_t)position != offset + total) return 0;
+        ssize_t bytes = pread(fd, (char *)buffer + total, size - total, position);
+        if (bytes < 0 && errno == EINTR) continue;
+        if (bytes <= 0) return 0;
+        total += (size_t)bytes;
+    }
 #endif
+    return total == size;
 }
 
-enum { IMG_SIZE_UNPACKED, IMG_SIZE_PACKED, IMG_SIZE_LOSLESS };
+static int dng_path_is_input(mlvObject_t *mlv_data, const char *path)
+{
+    if (!mlv_data || !path) return 1;
+#ifdef _WIN32
+    const DWORD attributes = GetFileAttributesA(path);
+    if (attributes == INVALID_FILE_ATTRIBUTES)
+    {
+        const DWORD error = GetLastError();
+        return error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND;
+    }
+    if (attributes & FILE_ATTRIBUTE_REPARSE_POINT) return 1;
+    HANDLE target = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (target == INVALID_HANDLE_VALUE) return 1;
+    BY_HANDLE_FILE_INFORMATION target_info;
+    int result = !GetFileInformationByHandle(target, &target_info);
+    for (int chunk = 0; !result && chunk < mlv_data->filenum; ++chunk)
+    {
+        if (!mlv_data->file[chunk]) { result = 1; break; }
+        BY_HANDLE_FILE_INFORMATION source_info;
+        HANDLE source = (HANDLE)_get_osfhandle(_fileno(mlv_data->file[chunk]));
+        if (source == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(source, &source_info))
+            result = 1;
+        else if (source_info.dwVolumeSerialNumber == target_info.dwVolumeSerialNumber &&
+                 source_info.nFileIndexHigh == target_info.nFileIndexHigh &&
+                 source_info.nFileIndexLow == target_info.nFileIndexLow)
+            result = 1;
+    }
+    CloseHandle(target);
+    return result;
+#else
+    struct stat target;
+    if (lstat(path, &target) != 0) return errno == ENOENT ? 0 : 1;
+    if (!S_ISREG(target.st_mode)) return 1;
+    for (int chunk = 0; chunk < mlv_data->filenum; ++chunk)
+    {
+        if (!mlv_data->file[chunk]) return 1;
+        struct stat source;
+        if (fstat(fileno(mlv_data->file[chunk]), &source) != 0) return 1;
+        if (source.st_dev == target.st_dev && source.st_ino == target.st_ino) return 1;
+    }
+    return 0;
+#endif
+}
 
 //MLV WB modes
 enum
@@ -331,7 +423,7 @@ static uint32_t add_array(int32_t * array, uint8_t * buffer, uint32_t * data_off
     return result;
 }
 
-static uint32_t add_string(char * str, uint8_t * buffer, uint32_t * data_offset)
+static uint32_t add_string(const char *str, uint8_t *buffer, uint32_t *data_offset)
 {
     uint32_t result = 0;
     size_t length = strlen(str) + 1;
@@ -434,71 +526,42 @@ static char * format_datetime(char * datetime, mlvObject_t * mlv_data)
     return datetime;
 }
 
-/* returns the size of uncompressed image data. does not include header */
-static size_t dng_get_image_size(mlvObject_t * mlv_data, int size_mode, uint64_t frame_index)
+static const char *dngProperty(const char *properties, const char *key)
 {
-    switch(size_mode)
+    size_t length = strlen(key);
+    while (properties && *properties)
     {
-        case IMG_SIZE_PACKED:
-            return (size_t)(mlv_data->RAWI.xRes * mlv_data->RAWI.yRes * mlv_data->RAWI.raw_info.bits_per_pixel / 8);
-            break;
-        case IMG_SIZE_LOSLESS:
-            return mlv_data->video_index[frame_index].frame_size;
-            break;
-        case IMG_SIZE_UNPACKED:
-        default:
-            return mlv_data->RAWI.xRes * mlv_data->RAWI.yRes * 2;
-            break;
-    }
-}
-
-int loadDngPropertiesString(char *props_buffer, char *key, char *value, int max_size)
-{
-    if (props_buffer == NULL) {
-        return -1;
-    }
-
-    char *p = strstr(props_buffer, key);
-    char *d = value;
-
-    int len = 0;
-
-    if (p != NULL)
-    {
-        p += strlen(key) + 2;
-
-        while (*p != 0 && *p != '\n' && *p != '\r' && len < max_size - 1)
+        properties += strspn(properties, " \t\r\n");
+        if (!strncmp(properties, key, length) && properties[length] == ':')
         {
-            *d++ = *p++;
-            len++;
+            const char *value = properties + length + 1;
+            return value + strspn(value, " \t");
         }
+        properties = strpbrk(properties, "\r\n");
     }
-
-    *d = 0;
-
-    return len;
+    return NULL;
 }
 
-int loadDngPropertiesInt(char *props_buffer, char *key, int *value)
+static int loadDngPropertiesString(const char *properties, const char *key, char *value, size_t capacity)
 {
-    if (props_buffer == NULL) {
-        return -1;
-    }
+    const char *text = dngProperty(properties, key);
+    if (!text || !capacity) return 0;
+    size_t length = strcspn(text, "\r\n");
+    if (length >= capacity) length = capacity - 1;
+    memcpy(value, text, length);
+    value[length] = 0;
+    return (int)length;
+}
 
-    int res = 0;
-
-    char *p = strstr(props_buffer, key);
-
-    if (p != NULL)
-    {
-        p += strlen(key) + 2;
-
-        res = atoi(p);
-    }
-
-    *value = res;
-
-    return res;
+static void loadDngPropertiesInt(const char *properties, const char *key, int *value)
+{
+    const char *text = dngProperty(properties, key);
+    if (!text || !*text || *text == '\r' || *text == '\n') return;
+    char *end;
+    long parsed = strtol(text, &end, 10);
+    if (end == text || parsed < 0 || parsed > UINT16_MAX) return;
+    end += strspn(end, " \t");
+    if (!*end || *end == '\r' || *end == '\n') *value = (int)parsed;
 }
 
 /* generates the CDNG header. The result is written into dng_data struct */
@@ -530,12 +593,16 @@ static void dng_fill_header(mlvObject_t * mlv_data, dngObject_t * dng_data, uint
 
             if (fd != NULL)
             {
-                fseek(fd, 0, SEEK_END);
-                long file_size = ftell(fd);
-                fseek(fd, 0, SEEK_SET);
-
-                props_buffer = (char*)malloc(file_size + 1);
-                fread(props_buffer, file_size, 1, fd);
+                long file_size = fseek(fd, 0, SEEK_END) ? -1 : ftell(fd);
+                if (file_size > 0 && !fseek(fd, 0, SEEK_SET))
+                {
+                    props_buffer = calloc((size_t)file_size + 1, 1);
+                    if (props_buffer && fread(props_buffer, 1, file_size, fd) != (size_t)file_size)
+                    {
+                        free(props_buffer);
+                        props_buffer = NULL;
+                    }
+                }
                 fclose(fd);
             }
         }
@@ -555,7 +622,7 @@ static void dng_fill_header(mlvObject_t * mlv_data, dngObject_t * dng_data, uint
         memcpy(serial, mlv_data->IDNT.cameraSerial, 32);
         
         /* 'Unique Camera Model' Tag */
-        char * unique_model = camid->cameraName[UNIQ];
+        const char * unique_model = camid->cameraName[UNIQ];
 
         char unique_model2[64] = "";
         if (loadDngPropertiesString(props_buffer, "UniqueCameraModel", unique_model2, 64) > 0) {
@@ -634,13 +701,13 @@ static void dng_fill_header(mlvObject_t * mlv_data, dngObject_t * dng_data, uint
 
         //we get the active area of the original raw source, not the recorded data, so overwrite the active area if the recorded data does
         //not contain the OB areas
-        if(mlv_data->RAWI.xRes < mlv_data->RAWI.raw_info.active_area.x2 ||
-           mlv_data->RAWI.yRes < mlv_data->RAWI.raw_info.active_area.y2)
+        int32_t active_area[4];
+        memcpy(active_area, mlv_data->RAWI.raw_info.dng_active_area, sizeof(active_area));
+        if(mlv_data->RAWI.xRes < active_area[3] || mlv_data->RAWI.yRes < active_area[2])
         {
-            mlv_data->RAWI.raw_info.active_area.x1 = 0;
-            mlv_data->RAWI.raw_info.active_area.y1 = 0;
-            mlv_data->RAWI.raw_info.active_area.x2 = mlv_data->RAWI.xRes;
-            mlv_data->RAWI.raw_info.active_area.y2 = mlv_data->RAWI.yRes;
+            active_area[0] = active_area[1] = 0;
+            active_area[2] = mlv_data->RAWI.yRes;
+            active_area[3] = mlv_data->RAWI.xRes;
         }
         
         /* FPS stuff*/
@@ -678,13 +745,16 @@ static void dng_fill_header(mlvObject_t * mlv_data, dngObject_t * dng_data, uint
 
         /* tcReelName */
         #ifdef _WIN32
-        char * reel_name = strrchr(mlv_data->path, '\\');
+        const char *base = strrchr(mlv_data->path, '\\');
+        if (!base) base = strrchr(mlv_data->path, '/');
         #else
-        char * reel_name = strrchr(mlv_data->path, '/');
+        const char *base = strrchr(mlv_data->path, '/');
         #endif
-        (!reel_name) ? (reel_name = mlv_data->path) : ++reel_name;
-        char * ext_dot = strrchr(reel_name, '.');
-        if(ext_dot) *ext_dot = '\000';
+        base = base ? base + 1 : mlv_data->path;
+        const char *extension = strrchr(base, '.');
+        size_t length = extension ? (size_t)(extension - base) : strlen(base);
+        char reel_name[256] = {0};
+        memcpy(reel_name, base, length < sizeof(reel_name) ? length : sizeof(reel_name) - 1);
 
 
         /* Fill up IFD structs */
@@ -716,7 +786,7 @@ static void dng_fill_header(mlvObject_t * mlv_data, dngObject_t * dng_data, uint
             {tcWhiteLevel,                  ttLong,     1,      white_level},
             {tcDefaultScale,                ttRational, RATIONAL_ENTRY(par, header, &data_offset, 4)},
             {tcDefaultCropOrigin,           ttShort,    2,      PACK(mlv_data->RAWI.raw_info.crop.origin)},
-            {tcDefaultCropSize,             ttShort,    2,      PACK2((mlv_data->RAWI.raw_info.active_area.x2 - mlv_data->RAWI.raw_info.active_area.x1), (mlv_data->RAWI.raw_info.active_area.y2 - mlv_data->RAWI.raw_info.active_area.y1))},
+            {tcDefaultCropSize,             ttShort,    2,      PACK2((active_area[3] - active_area[1]), (active_area[2] - active_area[0]))},
             {tcColorMatrix1,                ttSRational,RATIONAL_ENTRY(camid->ColorMatrix1, header, &data_offset, 18)},
             {tcColorMatrix2,                ttSRational,RATIONAL_ENTRY(camid->ColorMatrix2, header, &data_offset, 18)},
             {tcAsShotNeutral,               ttRational, RATIONAL_ENTRY(wbal, header, &data_offset, 6)},
@@ -724,7 +794,7 @@ static void dng_fill_header(mlvObject_t * mlv_data, dngObject_t * dng_data, uint
             {tcCameraSerialNumber,          ttAscii,    STRING_ENTRY(serial, header, &data_offset)},
             {tcCalibrationIlluminant1,      ttShort,    1,      lsStandardLightA},
             {tcCalibrationIlluminant2,      ttShort,    1,      lsD65},
-            {tcActiveArea,                  ttLong,     ARRAY_ENTRY(mlv_data->RAWI.raw_info.dng_active_area, header, &data_offset, 4)},
+            {tcActiveArea,                  ttLong,     ARRAY_ENTRY(active_area, header, &data_offset, 4)},
             {tcForwardMatrix1,              ttSRational,RATIONAL_ENTRY(camid->ForwardMatrix1, header, &data_offset, 18)},
             {tcForwardMatrix2,              ttSRational,RATIONAL_ENTRY(camid->ForwardMatrix2, header, &data_offset, 18)},
             {tcTimeCodes,                   ttByte,     8,      add_timecode(frame_rate_f, tc_frame, header, &data_offset)},
@@ -771,29 +841,95 @@ static void dng_fill_header(mlvObject_t * mlv_data, dngObject_t * dng_data, uint
    height - image height
    bpp - raw data bits per pixel
 */
-void dng_unpack_image_bits(uint16_t * output_buffer, uint16_t * input_buffer, int width, int height, uint32_t bpp)
+static inline uint16_t unpack_sample(const uint16_t *input, uint64_t bit, unsigned depth)
 {
-    uint32_t pixel_count = width * height;
-    uint32_t mask = (1 << bpp) - 1;
-    uint16_t *packed_bits = input_buffer;
-    uint16_t *unpacked_bits = output_buffer;
+    size_t word = bit / 16;
+    unsigned end = (bit % 16) + depth;
+    uint32_t pair = (uint32_t)input[word] << 16;
+    if (end > 16) pair |= input[word + 1];
+    return (pair >> (32 - end)) & ((1u << depth) - 1);
+}
 
-    #pragma omp parallel for
-    for (uint32_t pixel_index = 0; pixel_index < pixel_count; pixel_index++)
+void dng_unpack_image_bits(uint16_t *output, uint16_t *input, int width, int height, uint32_t bpp)
+{
+    if (!bpp || bpp > 16) return;
+    uint32_t pixels = (uint32_t)width * height;
+    uint32_t done = 0;
+    if (bpp == 10 || bpp == 12 || bpp == 14)
     {
-        uint32_t bits_offset = pixel_index * bpp;
-        uint32_t bits_address = bits_offset / 16;
-        uint32_t bits_shift = bits_offset % 16;
-
-        /* fetch two 16 bit words into a 32 bit register and correct it plus shift it as needed.
-        after the 32 bit fetch, the two 16 bit words will be swapped, so use a ROR to align them correctly.
-        ROR by 16 to swap 16 bit words plus the bits needed to put the needed pixel bits to right position */
-        uint32_t rotate_value = 16 + ((32 - bpp) - bits_shift);
-        uint32_t uncorrected_data = *((uint32_t *)&packed_bits[bits_address]);
-        uint32_t data = ROR32(uncorrected_data, rotate_value);
-
-        unpacked_bits[pixel_index] = (uint16_t)(data & mask);
+        uint32_t groups = pixels / 8;
+#ifdef __SSSE3__
+        if (groups) --groups;
+        __m128i previous, current, factors;
+        if (bpp == 14)
+        {
+            previous = _mm_setr_epi8(-1,-1,0,1,2,3,4,5,6,7,8,9,10,11,12,13);
+            current = _mm_setr_epi8(0,1,2,3,4,5,6,7,8,9,10,11,12,13,-1,-1);
+            factors = _mm_setr_epi16(16384,4096,1024,256,64,16,4,1);
+        }
+        else if (bpp == 12)
+        {
+            previous = _mm_setr_epi8(-1,-1,0,1,2,3,4,5,4,5,6,7,8,9,10,11);
+            current = _mm_setr_epi8(0,1,2,3,4,5,-1,-1,6,7,8,9,10,11,-1,-1);
+            factors = _mm_setr_epi16(4096,256,16,1,4096,256,16,1);
+        }
+        else
+        {
+            previous = _mm_setr_epi8(-1,-1,0,1,0,1,2,3,4,5,4,5,6,7,8,9);
+            current = _mm_setr_epi8(0,1,2,3,2,3,4,5,6,7,6,7,8,9,-1,-1);
+            factors = _mm_setr_epi16(1024,16,16384,256,4,4096,64,1);
+        }
+        const __m128i mask = _mm_set1_epi16((1u << bpp) - 1);
+#endif
+        #pragma omp parallel for schedule(static)
+        for (uint32_t group = 0; group < groups; ++group)
+        {
+            const uint16_t *words = input + group * (bpp / 2);
+            uint16_t *samples = output + group * 8;
+#ifdef __SSSE3__
+            __m128i packed = _mm_loadu_si128((const __m128i *)words);
+            __m128i upper = _mm_mullo_epi16(_mm_shuffle_epi8(packed, previous), factors);
+            __m128i lower = _mm_mulhi_epu16(_mm_shuffle_epi8(packed, current), factors);
+            _mm_storeu_si128((__m128i *)samples, _mm_and_si128(_mm_or_si128(upper, lower), mask));
+#else
+            if (bpp == 14)
+            {
+                samples[0] = words[0] >> 2;
+                samples[1] = ((words[0] & 3) << 12) | (words[1] >> 4);
+                samples[2] = ((words[1] & 15) << 10) | (words[2] >> 6);
+                samples[3] = ((words[2] & 63) << 8) | (words[3] >> 8);
+                samples[4] = ((words[3] & 255) << 6) | (words[4] >> 10);
+                samples[5] = ((words[4] & 1023) << 4) | (words[5] >> 12);
+                samples[6] = ((words[5] & 4095) << 2) | (words[6] >> 14);
+                samples[7] = words[6] & 16383;
+            }
+            else if (bpp == 12)
+            {
+                for (int half = 0; half < 2; ++half, words += 3, samples += 4)
+                {
+                    samples[0] = words[0] >> 4;
+                    samples[1] = ((words[0] & 15) << 8) | (words[1] >> 8);
+                    samples[2] = ((words[1] & 255) << 4) | (words[2] >> 12);
+                    samples[3] = words[2] & 4095;
+                }
+            }
+            else
+            {
+                samples[0] = words[0] >> 6;
+                samples[1] = ((words[0] & 63) << 4) | (words[1] >> 12);
+                samples[2] = (words[1] >> 2) & 1023;
+                samples[3] = ((words[1] & 3) << 8) | (words[2] >> 8);
+                samples[4] = ((words[2] & 255) << 2) | (words[3] >> 14);
+                samples[5] = (words[3] >> 4) & 1023;
+                samples[6] = ((words[3] & 15) << 6) | (words[4] >> 10);
+                samples[7] = words[4] & 1023;
+            }
+#endif
+        }
+        done = groups * 8;
     }
+    for (uint32_t index = done; index < pixels; ++index)
+        output[index] = unpack_sample(input, (uint64_t)index * bpp, bpp);
 }
 
 /* pack bits to 16 bit little endian and convert to big endian (raw payload DNG spec)
@@ -881,39 +1017,53 @@ void dng_pack_image_bits(uint16_t * output_buffer, uint16_t * input_buffer, int 
         pixel_count = rem;
     }
 
-    uint32_t bits_free = 16 - bpp;
-    uint16_t *unpacked_bits = input_buffer;
-    uint16_t *packed_bits = output_buffer;
-
-    packed_bits[0] = unpacked_bits[0] << bits_free;
-    for (uint32_t pixel_index = 1; pixel_index < pixel_count; pixel_index++)
+    if (bpp == 10)
     {
-        uint32_t bits_offset = (pixel_index * bits_free) % 16;
-        uint32_t bits_to_rol = bits_free + bits_offset + (bits_offset > 0) * 16;
-
-        /* increment pointer by two bytes but fetch 32 bit words from input and outbut buffers.
-        after the 32 bit fetch, the two 16 bit words will be swapped, so use a ROL by 16 to swap
-        16 bit words plus shift to the left to put the needed pixel bits to right position.
-        mask/zero high 16 bits of 32 bit word of packed buffer and do logical OR to ROLed unpacked one.
-        make current packed 16 bit word big endian to satisfy DNG spec */
-        uint32_t data = ROL32((uint32_t)unpacked_bits[pixel_index], bits_to_rol);
-        *(uint32_t *)packed_bits = (*(uint32_t *)packed_bits & 0x0000FFFF) | data;
-
-        if(bits_offset > 0 && bits_offset <= bpp)
+        while (pixel_count >= 8)
         {
-            if(big_endian) *(uint16_t *)packed_bits = ROL16(*(uint16_t *)packed_bits, 8);
-            packed_bits++;
+            const uint16_t *in = input_buffer;
+            uint16_t words[5] = {
+                (in[0] << 6) | (in[1] >> 4),
+                (in[1] << 12) | (in[2] << 2) | (in[3] >> 8),
+                (in[3] << 8) | (in[4] >> 2),
+                (in[4] << 14) | (in[5] << 4) | (in[6] >> 6),
+                (in[6] << 10) | in[7]
+            };
+            for (int word = 0; word < 5; ++word)
+                output_buffer[word] = big_endian ? ROL16(words[word], 8) : words[word];
+            input_buffer += 8;
+            output_buffer += 5;
+            pixel_count -= 8;
         }
+    }
+    if (!bpp || bpp > 16) return;
+    uint32_t pending = 0, bits = 0;
+    for (uint32_t index = 0; index < pixel_count; ++index)
+    {
+        pending = (pending << bpp) | input_buffer[index];
+        bits += bpp;
+        if (bits >= 16)
+        {
+            bits -= 16;
+            uint16_t word = pending >> bits;
+            *output_buffer++ = big_endian && bpp != 16 ? ROL16(word, 8) : word;
+        }
+    }
+    if (bits)
+    {
+        uint16_t word = pending << (16 - bits);
+        *output_buffer = big_endian ? ROL16(word, 8) : word;
     }
 }
 
 /* decompress LJ92 image to output_buffer */
 int dng_decompress_image(uint16_t * output_buffer, uint16_t * input_buffer, size_t input_buffer_size, int width, int height, uint32_t bpp)
 {
-    int components = 1;
+    int columns, rows, depth, components;
     lj92 decoder_object;
 
-    int ret = lj92_open(&decoder_object, (uint8_t*)input_buffer, input_buffer_size, &width, &height, (int*)&bpp, &components);
+    if (!bpp || bpp > 16 || width <= 0 || height <= 0 || width > INT_MAX / height || input_buffer_size > INT_MAX) return LJ92_ERROR_CORRUPT;
+    int ret = lj92_open(&decoder_object, (uint8_t*)input_buffer, (int)input_buffer_size, &columns, &rows, &depth, &components);
     if(ret != LJ92_ERROR_NONE)
     {
 #ifndef STDOUT_SILENT
@@ -923,7 +1073,11 @@ int dng_decompress_image(uint16_t * output_buffer, uint16_t * input_buffer, size
         return ret;
     }
 
-    ret = lj92_decode(decoder_object, output_buffer, width * height * components, 0, NULL, 0);
+    if (columns <= 0 || rows <= 0 || components <= 0 || depth <= 0 || depth > 16 ||
+        (uint64_t)columns * rows * components != (uint64_t)width * height)
+        ret = LJ92_ERROR_CORRUPT;
+    else
+        ret = lj92_decode(decoder_object, output_buffer, width * height, 0, NULL, 0);
     if(ret != LJ92_ERROR_NONE)
     {
 #ifndef STDOUT_SILENT
@@ -939,14 +1093,13 @@ int dng_decompress_image(uint16_t * output_buffer, uint16_t * input_buffer, size
 /* compress input_buffer to LJ92 image */
 int dng_compress_image(uint16_t * output_buffer, uint16_t * input_buffer, size_t * output_buffer_size, int width, int height, uint32_t bpp)
 {
-    uint8_t * compressed = NULL;
-    int new_width = width * 2;
-    int new_height = height / 2;
-
-    int ret = lj92_encode(input_buffer, new_width, new_height, (int)bpp, new_width * new_height, 0, NULL, 0, &compressed, (int*)output_buffer_size);
+    if (width <= 0 || height <= 0 || height % 2 || width > INT_MAX / 2 / height) return LJ92_ERROR_ENCODER;
+    int length = 0;
+    int ret = lj92_encode_into(input_buffer, width * 2, height / 2, (int)bpp, width * height, 0, NULL, 0,
+                               (uint8_t *)output_buffer, width * height * 2, &length);
     if(ret == LJ92_ERROR_NONE)
     {
-        memcpy(output_buffer, compressed, *output_buffer_size);
+        *output_buffer_size = (size_t)length;
 #ifndef STDOUT_SILENT
         size_t input_buffer_size = width * height * 2;
         printf("LJ92 encoder: "FMT_SIZE" -> "FMT_SIZE" (%2.2f%% ratio)\n", *output_buffer_size, input_buffer_size, ((float)*output_buffer_size * 100.0f) / (float)input_buffer_size);
@@ -961,7 +1114,6 @@ int dng_compress_image(uint16_t * output_buffer, uint16_t * input_buffer, size_t
 #endif
     }
 
-    if(compressed) free(compressed);
     return ret;
 }
 
@@ -982,225 +1134,94 @@ static void dng_reverse_byte_order(uint16_t * input_buffer, size_t buf_size)
 }
 
 /* build whole DNG frame (header + image), process image if needed and put to the dng struct ready to save */
-static int dng_get_frame(mlvObject_t * mlv_data, dngObject_t * dng_data, uint32_t frame_index, const char *prop_filename)
+static int dng_get_frame(mlvObject_t *mlv_data, dngObject_t *dng_data, uint32_t frame_index, const char *prop_filename)
 {
-    int ret = 0;
-
-    uint16_t chunk = mlv_data->video_index[frame_index].chunk_num;
-
-    pthread_mutex_lock(mlv_data->main_file_mutex + chunk);
-
-    FILE *fd = mlv_data->file[chunk];
-
-    if (isMcrawLoaded(mlv_data))
+    if (!dng_data || frame_index >= mlv_data->frames || isMlvJpeg2000(mlv_data)) return -1;
+    const frame_index_t *frame = &mlv_data->video_index[frame_index];
+    if (frame->chunk_num >= mlv_data->filenum) return -1;
+    const int width = mlv_data->RAWI.xRes;
+    const int height = mlv_data->RAWI.yRes;
+    const int depth = mlv_data->RAWI.raw_info.bits_per_pixel;
+    const int mcraw = isMcrawLoaded(mlv_data);
+    const int compressed = dng_data->raw_input_state == COMPRESSED_RAW;
+    const int output = dng_data->raw_output_state;
+    const size_t packed_size = ((uint64_t)width * height * depth + 7) / 8;
+    size_t stored_size = compressed ? frame->frame_size : packed_size;
+    uint64_t offset = frame->frame_offset;
+    if (mcraw)
     {
-        /* Move to start of frame in file and read the RAW data */
-        file_set_pos(fd, mlv_data->video_index[frame_index].block_offset, SEEK_SET);
+        mr_item_t item = {0};
+        if (!dng_read_at(mlv_data, frame->chunk_num, frame->block_offset, &item, sizeof(item)) ||
+            item.type != BUFFER || !item.size || offset > mlv_data->mcraw_data_end ||
+            item.size > mlv_data->mcraw_data_end - offset) return -1;
+        stored_size = item.size;
+    }
+    else if (stored_size > frame->frame_size) return -1;
 
-        mr_item_t item = {};
-
-        if (fread(&item, sizeof(mr_item_t), 1, fd) != 1)
-        {
-#ifndef STDOUT_SILENT
-            printf("Can not read raw frame from %s\n", mlv_data->path);
-#endif
-            pthread_mutex_unlock(mlv_data->main_file_mutex + chunk);
-            return -1;
-        }
-
-        size_t stored_size = item.size;
-
-        if (stored_size > dng_get_image_size(mlv_data, IMG_SIZE_UNPACKED, frame_index))
-        {
-            void *tmp = realloc(dng_data->image_buf2, stored_size);
-
-            if (!tmp)
-            {
-                pthread_mutex_unlock(mlv_data->main_file_mutex + chunk);
-                return -1;
-            }
-
-            dng_data->image_buf2 = tmp;
-        }
-
-        if (fread(dng_data->image_buf2, stored_size, 1, fd) != 1)
-        {
-#ifndef STDOUT_SILENT
-            printf("Can not read raw frame from %s\n", mlv_data->path);
-#endif
-            pthread_mutex_unlock(mlv_data->main_file_mutex + chunk);
-            return -1;
-        }
-
-        pthread_mutex_unlock(mlv_data->main_file_mutex + chunk);
-
-        int64_t ret = mr_decode_video_frame((uint8_t*)dng_data->image_buf_unpacked,
-                                            (uint8_t*)dng_data->image_buf2,
-                                            stored_size,
-                                            mlv_data->RAWI.xRes,
-                                            mlv_data->RAWI.yRes,
-                                            mlv_data->compression_type);
-
-        if (ret <= 0)
-        {
-#ifndef STDOUT_SILENT
-            printf("mcraw decoder: Failed with error code (%ld)\n", ret);
-#endif
-            return -1;
-        }
-
-        /* apply low level raw processing to the unpacked_frame */
-        applyLLRawProcObject(mlv_data, dng_data->image_buf_unpacked, dng_data->image_size_unpacked);
-
-        if (dng_data->raw_output_state == COMPRESSED_RAW || dng_data->raw_output_state == COMPRESSED_ORIG)
-        {
-            ret = dng_compress_image(dng_data->image_buf,
-                                     dng_data->image_buf_unpacked,
-                                     &dng_data->image_size,
-                                     mlv_data->RAWI.xRes,
-                                     mlv_data->RAWI.yRes,
-                                     mlv_data->RAWI.raw_info.bits_per_pixel);
-        }
-        else   // uncompressed and fast pass
-        {
-            dng_pack_image_bits(dng_data->image_buf,
-                                dng_data->image_buf_unpacked,
-                                mlv_data->RAWI.xRes,
-                                mlv_data->RAWI.yRes,
-                                mlv_data->RAWI.raw_info.bits_per_pixel,
-                                1);
-        }
+    if (stored_size > dng_data->image_capacity)
+    {
+        void *buffer = realloc(dng_data->image_buf, stored_size);
+        if (!buffer) return -1;
+        dng_data->image_buf = buffer;
+        dng_data->image_capacity = stored_size;
+    }
+    if (!dng_read_at(mlv_data, frame->chunk_num, offset, dng_data->image_buf, stored_size)) return -1;
+    if (!mcraw && (output == COMPRESSED_ORIG || output == UNCOMPRESSED_ORIG))
+    {
+        if (output == UNCOMPRESSED_ORIG) dng_reverse_byte_order(dng_data->image_buf, stored_size);
+        dng_data->image_size = stored_size;
     }
     else
     {
-        /* Move to start of frame in file and read the RAW data */
-        file_set_pos(fd, mlv_data->video_index[frame_index].frame_offset, SEEK_SET);
-
-        if (dng_data->raw_input_state == COMPRESSED_RAW) /* If lossless, decompress or pass trough */
+        uint16_t *unpacked = dng_data->image_buf_unpacked;
+        if (mcraw)
         {
-            dng_data->image_size = dng_get_image_size(mlv_data, IMG_SIZE_LOSLESS, frame_index);
-
-            if(fread(dng_data->image_buf, dng_data->image_size, 1, fd) != 1)
-            {
-#ifndef STDOUT_SILENT
-                printf("Can not read raw frame from %s\n", mlv_data->path);
-#endif
-                pthread_mutex_unlock(mlv_data->main_file_mutex + chunk);
-                return -1;
-            }
-
-            pthread_mutex_unlock(mlv_data->main_file_mutex + chunk);
-
-            if(dng_data->raw_output_state != COMPRESSED_ORIG)
-            {
-                ret = dng_decompress_image(dng_data->image_buf_unpacked,
-                                           dng_data->image_buf,
-                                           dng_data->image_size,
-                                           mlv_data->RAWI.xRes,
-                                           mlv_data->RAWI.yRes,
-                                           mlv_data->RAWI.raw_info.bits_per_pixel);
-
-                /* apply low level raw processing to the unpacked_frame */
-                applyLLRawProcObject(mlv_data, dng_data->image_buf_unpacked, dng_data->image_size_unpacked);
-
-                if(dng_data->raw_output_state == COMPRESSED_RAW)
-                {
-                    ret = dng_compress_image(dng_data->image_buf,
-                                             dng_data->image_buf_unpacked,
-                                             &dng_data->image_size,
-                                             mlv_data->RAWI.xRes,
-                                             mlv_data->RAWI.yRes,
-                                             (llrpHQDualIso(mlv_data)) ? 16 : mlv_data->RAWI.raw_info.bits_per_pixel);
-                }
-                else
-                {
-                    if(!llrpHQDualIso(mlv_data))
-                    {
-                        dng_data->image_size = dng_get_image_size(mlv_data, IMG_SIZE_PACKED, frame_index);
-                        dng_pack_image_bits(dng_data->image_buf,
-                                            dng_data->image_buf_unpacked,
-                                            mlv_data->RAWI.xRes,
-                                            mlv_data->RAWI.yRes,
-                                            mlv_data->RAWI.raw_info.bits_per_pixel,
-                                            1);
-                    }
-                    else
-                    {
-                        dng_data->image_size = dng_get_image_size(mlv_data, IMG_SIZE_UNPACKED, frame_index);
-                        memcpy(dng_data->image_buf, dng_data->image_buf_unpacked, dng_data->image_size);
-                    }
-                }
-            }
+            if (mr_decode_video_frame((uint8_t *)unpacked, (uint8_t *)dng_data->image_buf, stored_size,
+                                      width, height, mlv_data->compression_type) != (size_t)width * height) return -1;
         }
-        else /* If uncompressed, unpack to 16bit or pass trough */
+        else if (compressed)
         {
-            dng_data->image_size = dng_get_image_size(mlv_data, IMG_SIZE_PACKED, frame_index);
+            int result = dng_decompress_image(unpacked, dng_data->image_buf, stored_size, width, height, depth);
+            if (result != LJ92_ERROR_NONE) return result;
+        }
+        else dng_unpack_image_bits(unpacked, dng_data->image_buf, width, height, depth);
 
-            if(fread(dng_data->image_buf, dng_data->image_size, 1, fd) != 1)
-            {
-#ifndef STDOUT_SILENT
-                printf("Can not read raw frame from %s\n", mlv_data->path);
-#endif
-                pthread_mutex_unlock(mlv_data->main_file_mutex + chunk);
-                return -1;
-            }
-
-            pthread_mutex_unlock(mlv_data->main_file_mutex + chunk);
-
-            if(dng_data->raw_output_state == UNCOMPRESSED_ORIG)
-            {
-                dng_reverse_byte_order(dng_data->image_buf, dng_data->image_size);
-            }
-            else
-            {
-                dng_unpack_image_bits(dng_data->image_buf_unpacked,
-                                      dng_data->image_buf,
-                                      mlv_data->RAWI.xRes,
-                                      mlv_data->RAWI.yRes,
-                                      mlv_data->RAWI.raw_info.bits_per_pixel);
-
-                /* apply low level raw processing to the unpacked_frame */
-                applyLLRawProcObject(mlv_data, dng_data->image_buf_unpacked, dng_data->image_size_unpacked);
-
-                if(dng_data->raw_output_state == COMPRESSED_RAW)
-                {
-                    ret = dng_compress_image(dng_data->image_buf,
-                                             dng_data->image_buf_unpacked,
-                                             &dng_data->image_size,
-                                             mlv_data->RAWI.xRes,
-                                             mlv_data->RAWI.yRes,
-                                             (llrpHQDualIso(mlv_data)) ? 16 : mlv_data->RAWI.raw_info.bits_per_pixel);
-                }
-                else
-                {
-                    if(!llrpHQDualIso(mlv_data))
-                    {
-                        dng_data->image_size = dng_get_image_size(mlv_data, IMG_SIZE_PACKED, frame_index);
-                        dng_pack_image_bits(dng_data->image_buf,
-                                            dng_data->image_buf_unpacked,
-                                            mlv_data->RAWI.xRes,
-                                            mlv_data->RAWI.yRes,
-                                            mlv_data->RAWI.raw_info.bits_per_pixel,
-                                            1);
-                    }
-                    else
-                    {
-                        dng_data->image_size = dng_get_image_size(mlv_data, IMG_SIZE_UNPACKED, frame_index);
-                        memcpy(dng_data->image_buf, dng_data->image_buf_unpacked, dng_data->image_size);
-                    }
-                }
-            }
+        applyLLRawProcObject(mlv_data, unpacked, dng_data->image_size_unpacked);
+        const int dual_iso = !mcraw && llrpHQDualIso(mlv_data);
+        if (output == COMPRESSED_RAW || output == COMPRESSED_ORIG)
+        {
+            if (height % 2 || dng_data->image_capacity > INT_MAX) return -1;
+            int length = 0;
+            int result = lj92_encode_into(unpacked, width * 2, height / 2, dual_iso ? 16 : depth,
+                                          width * height, 0, NULL, 0, (uint8_t *)dng_data->image_buf,
+                                          (int)dng_data->image_capacity, &length);
+            if (result != LJ92_ERROR_NONE || length <= 0) return -1;
+            dng_data->image_size = (size_t)length;
+        }
+        else if (dual_iso)
+        {
+            dng_data->image_size = dng_data->image_size_unpacked;
+            memcpy(dng_data->image_buf, unpacked, dng_data->image_size);
+        }
+        else
+        {
+            dng_data->image_size = mcraw ? dng_data->image_size_unpacked : packed_size;
+            dng_pack_image_bits(dng_data->image_buf, unpacked, width, height, depth, 1);
+            if (mcraw) memset((uint8_t *)dng_data->image_buf + packed_size, 0, dng_data->image_size - packed_size);
         }
     }
-
     dng_fill_header(mlv_data, dng_data, frame_index, prop_filename);
-    return ret;
+    return 0;
 }
 
 /* init DNG data struct */
 dngObject_t * initDngObject(mlvObject_t * mlv_data, int raw_state, double fps, int32_t par[4])
 {
+    size_t pixels = (size_t)mlv_data->RAWI.xRes * mlv_data->RAWI.yRes;
+    if (!pixels || pixels > INT_MAX / 2 || getMlvBitdepth(mlv_data) <= 0 || getMlvBitdepth(mlv_data) > 16 ||
+        isMlvJpeg2000(mlv_data)) return NULL;
     dngObject_t * dng_data = calloc(1, sizeof(dngObject_t));
+    if (!dng_data) return NULL;
 
     dng_data->fps_float = fps;
     memcpy(dng_data->par, par, sizeof(int32_t) * 4);
@@ -1211,12 +1232,17 @@ dngObject_t * initDngObject(mlvObject_t * mlv_data, int raw_state, double fps, i
     dng_data->header_size = HEADER_SIZE;
     dng_data->header_buf = malloc(dng_data->header_size);
 
-    dng_data->image_size = dng_get_image_size(mlv_data, IMG_SIZE_UNPACKED, 0);
-    dng_data->image_buf  = malloc(dng_data->image_size);
-    dng_data->image_buf2 = malloc(dng_data->image_size);
-
-    dng_data->image_size_unpacked = dng_get_image_size(mlv_data, IMG_SIZE_UNPACKED, 0);
-    dng_data->image_buf_unpacked = malloc(dng_data->image_size_unpacked);
+    dng_data->image_size = pixels * sizeof(uint16_t);
+    dng_data->image_capacity = raw_state == COMPRESSED_RAW ? pixels * 3 + 200 : dng_data->image_size;
+    dng_data->image_buf = malloc(dng_data->image_capacity);
+    dng_data->image_size_unpacked = dng_data->image_size;
+    int unpack = raw_state < UNCOMPRESSED_ORIG || (isMcrawLoaded(mlv_data));
+    if (unpack) dng_data->image_buf_unpacked = malloc(dng_data->image_size_unpacked);
+    if (!dng_data->header_buf || !dng_data->image_buf || (unpack && !dng_data->image_buf_unpacked))
+    {
+        freeDngObject(dng_data);
+        return NULL;
+    }
 
     return dng_data;
 }
@@ -1224,34 +1250,13 @@ dngObject_t * initDngObject(mlvObject_t * mlv_data, int raw_state, double fps, i
 /* save DNG file */
 int saveDngFrame(mlvObject_t * mlv_data, dngObject_t * dng_data, uint32_t frame_index, char * dng_filename, const char *prop_filename)
 {
-    FILE* dngf = fopen(dng_filename, "wb");
-    if (!dngf)
-    {
-        return 1;
-    }
-
-    /* get filled dng_data struct */
-    if(dng_get_frame(mlv_data, dng_data, frame_index, prop_filename) != 0)
-    {
-        fclose(dngf);
-        return 1;
-    }
-
-    /* write DNG header */
-    if (fwrite(dng_data->header_buf, dng_data->header_size, 1, dngf) != 1)
-    {
-        fclose(dngf);
-        return 1;
-    }
-
-    /* write DNG image data */
-    if (fwrite(dng_data->image_buf, dng_data->image_size, 1, dngf) != 1)
-    {
-        fclose(dngf);
-        return 1;
-    }
-
-    fclose(dngf);
+    if (dng_path_is_input(mlv_data, dng_filename)) return 1;
+    if (dng_get_frame(mlv_data, dng_data, frame_index, prop_filename)) return 1;
+    output_part_t parts[] = {
+        { dng_data->header_buf, dng_data->header_size },
+        { dng_data->image_buf, dng_data->image_size }
+    };
+    if (write_atomic_output(dng_filename, parts, 2)) return 1;
 #ifndef STDOUT_SILENT
     if (!frame_index)
     {
@@ -1279,9 +1284,9 @@ int saveDngFrame(mlvObject_t * mlv_data, dngObject_t * dng_data, uint32_t frame_
 /* free all buffers used for DNG creation */
 void freeDngObject(dngObject_t * dng_data)
 {
+    if (!dng_data) return;
     if(dng_data->header_buf) free(dng_data->header_buf);
     if(dng_data->image_buf) free(dng_data->image_buf);
-    if(dng_data->image_buf2) free(dng_data->image_buf2);
     if(dng_data->image_buf_unpacked) free(dng_data->image_buf_unpacked);
     free(dng_data);
 }

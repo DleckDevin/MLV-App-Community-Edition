@@ -6,17 +6,21 @@
  */
 
 #include "MainWindow.h"
+#include "ClipFiles.h"
+#include "CurvePoints.h"
 #include "ui_MainWindow.h"
 #include "math.h"
 #include <memory>
 #include <atomic>
+#include <algorithm>
+#include <functional>
+#include <vector>
 
 #include <QMessageBox>
 #include <QThread>
 #include <QTime>
 #include <QSettings>
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-#include <QDesktopWidget>
 #else
 #include <QWidget>
 #endif
@@ -25,6 +29,9 @@
 #include <QScreen>
 #include <QMimeData>
 #include <QDir>
+#include <QSaveFile>
+#include <QSet>
+#include <QTemporaryDir>
 #include <QDebug>
 #include <QSpacerItem>
 #include <QDate>
@@ -35,6 +42,12 @@
 #include <math.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#ifdef Q_OS_WIN
+#include <io.h>
+#include <qt_windows.h>
+#else
+#include <signal.h>
+#endif
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -85,7 +98,7 @@ extern const char* camidGetCameraName(uint32_t cameraModel, int camname_type);
 
 #define APPNAME "MLV App"
 #define VERSION QString("%1.%2").arg(VERSION_MAJOR).arg(VERSION_MINOR)
-#define GITVERSION QString("QTv%1.%2").arg(VERSION_MAJOR).arg(VERSION_MINOR)
+#define GITVERSION QString("CEv%1.%2.%3").arg(VERSION_MAJOR).arg(VERSION_MINOR).arg(VERSION_PATCH)
 
 #define FACTOR_DS       22.5
 #define FACTOR_LS       11.2
@@ -100,6 +113,18 @@ extern const char* camidGetCameraName(uint32_t cameraModel, int camname_type);
 #define SESSION_ACTIVE_CLIP_ROW      m_pModel->activeRow()
 #define SET_ACTIVE_CLIP_IDX(index)   m_pModel->setActiveRow(index)
 #define SESSION_EMPTY                m_pModel->rowCount(QModelIndex())==0
+
+#if defined(Q_OS_MAC) || defined(__APPLE__)
+static QString appleScriptPathLiteral( const QString &path )
+{
+    QString escaped = QFileInfo( path ).absoluteFilePath();
+    escaped.replace( "\\", "\\\\" );
+    escaped.replace( "\"", "\\\"" );
+    escaped.replace( "\r", "\\r" );
+    escaped.replace( "\n", "\\n" );
+    return escaped;
+}
+#endif
 
 //Constructor
 MainWindow::MainWindow(int &argc, char **argv, QWidget *parent) :
@@ -145,7 +170,7 @@ MainWindow::MainWindow(int &argc, char **argv, QWidget *parent) :
     m_pRenderThread = new RenderFrameThread();
     m_pRenderThread->start();
     connect( m_pRenderThread, SIGNAL(frameReady()), this, SLOT(drawFrameReady()) );
-    while( !m_pRenderThread->isRunning() ) {}
+    while( !m_pRenderThread->isRunning() ) QThread::msleep( 1 );
 
     //Init scripting engine
     m_pScripting = new Scripting( this );
@@ -170,7 +195,7 @@ MainWindow::MainWindow(int &argc, char **argv, QWidget *parent) :
     m_timerCacheId = startTimer( 1000 ); //1fps
 
     //Connect Export Handler
-    connect( this, SIGNAL(exportReady()), this, SLOT(exportHandler()) );
+    connect( this, SIGNAL(exportReady()), this, SLOT(exportHandler()), Qt::QueuedConnection );
 
     m_pExportedFramesArray = NULL;
 
@@ -190,11 +215,10 @@ MainWindow::MainWindow(int &argc, char **argv, QWidget *parent) :
             if( SESSION_CLIP_COUNT && askToSaveCurrentSession() ) return;
 
             m_inOpeningProcess = true;
-            openSession( fileName );
+            if( !openSession( fileName ) ) { m_inOpeningProcess = false; return; }
             //Show last imported file
             if( SESSION_CLIP_COUNT ) showFileInEditor( SESSION_CLIP_COUNT - 1 );
             m_inOpeningProcess = false;
-            m_sessionFileName = fileName;
             selectDebayerAlgorithm();
         }
         else if( QFile(fileName).exists() && fileName.endsWith( ".command", Qt::CaseInsensitive ) )
@@ -230,6 +254,7 @@ MainWindow::MainWindow(int &argc, char **argv, QWidget *parent) :
 //Destructor
 MainWindow::~MainWindow()
 {
+    if( !m_cdngStagingPath.isEmpty() ) QDir( m_cdngStagingPath ).removeRecursively();
     killTimer( m_timerId );
     killTimer( m_timerCacheId );
 
@@ -237,7 +262,7 @@ MainWindow::~MainWindow()
     m_frameStillDrawing = false;
     disconnect( m_pRenderThread, SIGNAL(frameReady()), this, SLOT(drawFrameReady()) );
     m_pRenderThread->stop();
-    while( !m_pRenderThread->isFinished() ) {}
+    while( !m_pRenderThread->isFinished() ) QThread::msleep( 1 );
     delete m_pRenderThread;
 
     //Save settings
@@ -397,12 +422,11 @@ bool MainWindow::event(QEvent *event)
             if( SESSION_CLIP_COUNT && askToSaveCurrentSession() ) return false;
 
             m_inOpeningProcess = true;
-            openSession( fileName );
+            if( !openSession( fileName ) ) { m_inOpeningProcess = false; return false; }
             //Show last imported file
             if( SESSION_CLIP_COUNT ) showFileInEditor( SESSION_CLIP_COUNT - 1 );
             //Caching is in which state? Set it!
             if( ui->actionCaching->isChecked() ) on_actionCaching_triggered();
-            m_sessionFileName = fileName;
             m_inOpeningProcess = false;
             selectDebayerAlgorithm();
         }
@@ -450,11 +474,10 @@ void MainWindow::dropEvent(QDropEvent *event)
             if( SESSION_CLIP_COUNT && askToSaveCurrentSession() ) return;
 
             m_inOpeningProcess = true;
-            openSession( event->mimeData()->urls().at(0).path() );
+            if( !openSession( event->mimeData()->urls().at(0).path() ) ) { m_inOpeningProcess = false; return; }
             //Show last imported file
             if( SESSION_CLIP_COUNT ) showFileInEditor( SESSION_CLIP_COUNT - 1 );
             m_inOpeningProcess = false;
-            m_sessionFileName = event->mimeData()->urls().at(0).path();
             selectDebayerAlgorithm();
         }
     }
@@ -499,7 +522,7 @@ void MainWindow::openMlvSet( QStringList list )
                 m_inOpeningProcess = false;
                 return;
             }
-            openSession( fileName );
+            if( !openSession( fileName ) ) { m_inOpeningProcess = false; return; }
         }
         else
         {
@@ -529,28 +552,10 @@ void MainWindow::closeEvent(QCloseEvent *event)
     on_actionPlay_triggered( false );
 
     //If user wants to be asked
-    if( ui->actionAskForSavingOnQuit->isChecked() && SESSION_CLIP_COUNT != 0 )
+    if( ui->actionAskForSavingOnQuit->isChecked() && SESSION_CLIP_COUNT != 0 && askToSaveCurrentSession() )
     {
-        //Ask before quit
-        QMessageBox::StandardButton ret = QMessageBox::warning( this, APPNAME, tr( "Do you want to save the current session?" ),
-                                                                QMessageBox::Cancel | QMessageBox::Discard | QMessageBox::Save, QMessageBox::Cancel );
-        //Aborted
-        if( ret == QMessageBox::Escape || ret == QMessageBox::Cancel )
-        {
-            event->ignore();
-            return;
-        }
-        //Save and quit
-        else if( ret == QMessageBox::Save )
-        {
-            on_actionSaveSession_triggered();
-            //Saving was aborted -> abort quit
-            if( m_sessionFileName.size() == 0 )
-            {
-                event->ignore();
-                return;
-            }
-        }
+        event->ignore();
+        return;
     }
 
     qApp->quit();
@@ -677,8 +682,7 @@ void MainWindow::importNewMlv(QString fileName)
         }
         else
         {
-            //if open error, delete MLV
-            deleteFileFromSession();
+            m_pModel->removeRow( SESSION_CLIP_COUNT - 1, QModelIndex() );
         }
     }
 }
@@ -722,9 +726,9 @@ int MainWindow::openMlvForPreview(QString fileName)
     m_dontDraw = true;
 
     //Waiting for thread being idle for not freeing used memory
-    while( !m_pRenderThread->isIdle() ) {}
+    while( !m_pRenderThread->isIdle() ) QThread::msleep( 1 );
     //Waiting for frame ready because it works with m_pMlvObject
-    while( m_frameStillDrawing ) {qApp->processEvents();}
+    while( m_frameStillDrawing ) { qApp->processEvents(); QThread::msleep( 1 ); }
 
     //Reset audio playback engine
     //m_pAudioPlayback->resetAudioEngine();
@@ -893,9 +897,9 @@ int MainWindow::openMlv( QString fileName )
     m_dontDraw = true;
 
     //Waiting for thread being idle for not freeing used memory
-    while( !m_pRenderThread->isIdle() ) {}
+    while( !m_pRenderThread->isIdle() ) QThread::msleep( 1 );
     //Waiting for frame ready because it works with m_pMlvObject
-    while( m_frameStillDrawing ) {qApp->processEvents();}
+    while( m_frameStillDrawing ) { qApp->processEvents(); QThread::msleep( 1 ); }
 
     //Reset audio engine
     m_pAudioPlayback->resetAudioEngine();
@@ -1657,7 +1661,7 @@ void MainWindow::readSettings()
     ui->actionBetterResizer->setChecked( set.value( "betterResizerViewer", false ).toBool() );
     m_defaultReceiptFileName = set.value( "defaultReceiptFileName", QDir::homePath() ).toString();
     ui->actionUseDefaultReceipt->setChecked( set.value( "defaultReceiptEnabled", false ).toBool() );
-    int themeId = set.value( "themeId", 0 ).toInt();
+    int themeId = set.value( "themeId", 1 ).toInt();
     if( themeId == 0 )
     {
         ui->actionDarkThemeStandard->setChecked( true );
@@ -1770,29 +1774,252 @@ int MainWindow::confirmAbort( void )
     return abortExport;
 }
 
+static FILE *openExportStream( QSaveFile &output )
+{
+    output.setDirectWriteFallback( false );
+    if( !output.open( QIODevice::WriteOnly ) || output.handle() < 0 ) return nullptr;
+#ifdef Q_OS_WIN
+    int descriptor = _dup( output.handle() );
+    if( descriptor < 0 ) return nullptr;
+    FILE *stream = _fdopen( descriptor, "wb" );
+    if( !stream ) _close( descriptor );
+#else
+    int descriptor = dup( output.handle() );
+    if( descriptor < 0 ) return nullptr;
+    FILE *stream = fdopen( descriptor, "wb" );
+    if( !stream ) close( descriptor );
+#endif
+    return stream;
+}
+
+static bool writeExportAudio( mlvObject_t *video, const QString &path, ReceiptSettings *receipt )
+{
+    QSaveFile output( path );
+    FILE *stream = openExportStream( output );
+    if( !stream ) return false;
+    const int result = writeMlvAudioToWaveCutStream( video, stream, receipt->cutIn(), receipt->cutOut() );
+    const int closeResult = fclose( stream );
+    return result == 0 && closeResult == 0 && output.commit();
+}
+
+static bool writeExportFrame( FILE *stream, const uint16_t *pixels, size_t count )
+{
+#ifdef Q_OS_UNIX
+    sigset_t pipeSignal, previous;
+    sigemptyset( &pipeSignal );
+    sigaddset( &pipeSignal, SIGPIPE );
+    if( pthread_sigmask( SIG_BLOCK, &pipeSignal, &previous ) != 0 ) return false;
+#endif
+    const bool success = fwrite( pixels, sizeof( *pixels ), count, stream ) == count && !ferror( stream );
+#ifdef Q_OS_UNIX
+    sigset_t pending;
+    if( !success && !sigismember( &previous, SIGPIPE ) && sigpending( &pending ) == 0 && sigismember( &pending, SIGPIPE ) )
+    {
+        int received;
+        sigwait( &pipeSignal, &received );
+    }
+    pthread_sigmask( SIG_SETMASK, &previous, nullptr );
+#endif
+    return success;
+}
+
+static QString ffmpegScratchPath( QString path, bool filter )
+{
+    if( filter )
+    {
+        for( const QString &special : { QString( "\\':" ), QString( "\\'[],;" ) } )
+        {
+            for( int index = path.size() - 1; index >= 0; --index )
+                if( special.contains( path.at( index ) ) ) path.insert( index, '\\' );
+        }
+    }
+#ifdef Q_OS_WIN
+    return '"' + path + '"';
+#else
+    return '\'' + path.replace( "'", "'\\''" ) + '\'';
+#endif
+}
+
+bool MainWindow::canReplaceExportFile( const QString &fileName ) const
+{
+    const QFileInfo destination( fileName );
+    if( destination.isSymLink() ) return false;
+    if( !destination.exists() ) return true;
+    if( !destination.isFile() ) return false;
+
+#ifdef Q_OS_WIN
+    auto identify = []( int descriptor, BY_HANDLE_FILE_INFORMATION &info ) {
+        return descriptor >= 0 && GetFileInformationByHandle( (HANDLE)_get_osfhandle( descriptor ), &info );
+    };
+    QFile target( fileName );
+    BY_HANDLE_FILE_INFORMATION output;
+    if( !target.open( QIODevice::ReadOnly ) || !identify( target.handle(), output ) ) return false;
+    auto distinct = [&]( int descriptor ) {
+        BY_HANDLE_FILE_INFORMATION source;
+        return identify( descriptor, source ) && (source.dwVolumeSerialNumber != output.dwVolumeSerialNumber
+            || source.nFileIndexHigh != output.nFileIndexHigh || source.nFileIndexLow != output.nFileIndexLow);
+    };
+#else
+    struct stat output;
+    if( stat( QFile::encodeName( fileName ).constData(), &output ) != 0 ) return false;
+    auto distinct = [&]( int descriptor ) {
+        struct stat source;
+        return fstat( descriptor, &source ) == 0 && (source.st_dev != output.st_dev || source.st_ino != output.st_ino);
+    };
+#endif
+    for( int chunk = 0; chunk < m_pMlvObject->filenum; ++chunk )
+    {
+#ifdef Q_OS_WIN
+        const int descriptor = _fileno( m_pMlvObject->file[chunk] );
+#else
+        const int descriptor = fileno( m_pMlvObject->file[chunk] );
+#endif
+        if( !distinct( descriptor ) ) return false;
+    }
+
+    QSet<QString> inputs;
+    for( auto *receipt : m_exportQueue ) inputs.insert( receipt->fileName() );
+    for( int row = 0; row < SESSION_CLIP_COUNT; ++row ) inputs.insert( GET_RECEIPT( row )->fileName() );
+    for( const QString &input : inputs )
+    {
+        for( const QString &path : ClipFiles::members( input ) )
+        {
+            if( !QFileInfo::exists( path ) ) continue;
+            QFile source( path );
+            if( !source.open( QIODevice::ReadOnly ) || !distinct( source.handle() ) ) return false;
+        }
+    }
+    return true;
+}
+
+static bool canCreateExportDirectory( const QString &path )
+{
+    const QFileInfo directory( path );
+    return !directory.isSymLink() && ( !directory.exists() || directory.isDir() );
+}
+
+static bool publishExport( const QString &source, const QString &destination )
+{
+    if( QFileInfo( source ).size() <= 0 ) return false;
+#ifdef Q_OS_WIN
+    return MoveFileExW( reinterpret_cast<LPCWSTR>( source.utf16() ), reinterpret_cast<LPCWSTR>( destination.utf16() ), MOVEFILE_REPLACE_EXISTING );
+#else
+    return ::rename( QFile::encodeName( source ).constData(), QFile::encodeName( destination ).constData() ) == 0;
+#endif
+}
+
+static bool publishExportBatch( const QStringList &sources, const QStringList &destinations, const QString &workspace )
+{
+    if( sources.size() != destinations.size() || sources.isEmpty() || workspace.isEmpty() ) return false;
+    QDir backups( workspace + "/backups" );
+    if( !backups.mkpath( "." ) ) return false;
+
+    struct Entry
+    {
+        QString source;
+        QString destination;
+        QString backup;
+        bool hadOriginal = false;
+        bool published = false;
+    };
+    QVector<Entry> entries;
+    entries.reserve( sources.size() );
+    for( int index = 0; index < sources.size(); ++index )
+    {
+        if( QFileInfo( sources.at( index ) ).size() <= 0 ) return false;
+        entries.append( Entry{ sources.at( index ), destinations.at( index ),
+                               backups.filePath( QString::number( index ) ), false, false } );
+    }
+
+    auto rollback = [&]() {
+        for( int index = entries.size() - 1; index >= 0; --index )
+        {
+            Entry &entry = entries[index];
+            if( entry.published ) QFile::remove( entry.destination );
+            if( entry.hadOriginal )
+            {
+                QFile::remove( entry.destination );
+                QFile::rename( entry.backup, entry.destination );
+            }
+        }
+    };
+
+    for( Entry &entry : entries )
+    {
+        const QFileInfo destination( entry.destination );
+        if( !destination.exists() && !destination.isSymLink() ) continue;
+        if( destination.isSymLink() || !destination.isFile() || !QFile::rename( entry.destination, entry.backup ) )
+        {
+            rollback();
+            return false;
+        }
+        entry.hadOriginal = true;
+    }
+
+    for( Entry &entry : entries )
+    {
+        if( !QFile::rename( entry.source, entry.destination ) )
+        {
+            rollback();
+            return false;
+        }
+        entry.published = true;
+    }
+
+    return true;
+}
+
 //Start Export via Pipe
 void MainWindow::startExportPipe(QString fileName)
 {
     mlv_clear_last_error();
-    bool staberr = false;
-    //ffmpeg existing?
+    if( !canReplaceExportFile( fileName ) )
     {
-#if defined __linux__ && !defined APP_IMAGE
-        QFile *file = new QFile( "ffmpeg" );
-#elif __WIN32__
-        QFile *file = new QFile( "ffmpeg.exe" );
+        QMessageBox::critical( this, APPNAME, tr( "Cannot safely replace %1. Choose a different export file." ).arg( fileName ) );
+        exportAbort();
+        emit exportReady();
+        return;
+    }
+#if !defined __linux__ || defined APP_IMAGE
+    {
+#ifdef Q_OS_WIN
+        const QString encoder = "ffmpeg.exe";
 #else
-        QFile *file = new QFile( "ffmpeg" );
+        const QString encoder = "ffmpeg";
 #endif
-        if( !file->exists() )
+        if( m_codecProfile != CODEC_AUDIO_ONLY && !QFile::exists( encoder ) )
         {
-            QMessageBox::critical( this, APPNAME, tr( "Can't access encoder ffmpeg from MLVApp application path." ) );
+            QMessageBox::critical( this, APPNAME, tr( "Cannot find the FFmpeg encoder." ) );
             exportAbort();
             //Emit Ready-Signal
             emit exportReady();
             return;
         }
     }
+
+#endif
+    const bool audioOnly = m_codecProfile == CODEC_AUDIO_ONLY;
+    const bool withAudio = (audioOnly || m_audioExportEnabled) && doesMlvHaveAudio( m_pMlvObject );
+    const bool stabilize = m_codecProfile == CODEC_H264 && m_exportQueue.first()->vidStabEnabled();
+    std::unique_ptr<QTemporaryDir> exportTempDir;
+    const bool sequence = isExportSequence();
+    if( (withAudio && !audioOnly && !sequence) || stabilize )
+    {
+        exportTempDir.reset( new QTemporaryDir( QDir::tempPath() + "/MLVApp-export-XXXXXX" ) );
+        if( !exportTempDir->isValid() )
+        {
+            QMessageBox::critical( this, APPNAME, tr( "Cannot create a private export workspace." ) );
+            exportAbort();
+            emit exportReady();
+            return;
+        }
+    }
+    auto finish = [&]() {
+        exportTempDir.reset();
+        if( !ui->actionAlwaysUseAMaZE->isChecked() ) { setMlvDontAlwaysUseAmaze( m_pMlvObject ); }
+        m_dontDraw = false;
+        emit exportReady();
+    };
 
     //Disable GUI drawing
     m_dontDraw = true;
@@ -1857,32 +2084,33 @@ void MainWindow::startExportPipe(QString fileName)
     if( ui->checkBoxRawFixEnable->isChecked() ) m_pMlvObject->llrawproc->fix_raw = 1;
 
     //Audio Export
-    QString wavFileName = QString( "%1.wav" ).arg( fileName.left( fileName.lastIndexOf( "." ) ) );
+    QString wavFileName;
     QString ffmpegAudioCommand;
-    ffmpegAudioCommand.clear();
-    if( m_audioExportEnabled && doesMlvHaveAudio( m_pMlvObject ) )
+    if( withAudio && !audioOnly && !sequence )
     {
-#ifdef Q_OS_UNIX
-        writeMlvAudioToWaveCut( m_pMlvObject, wavFileName.toUtf8().data(), m_exportQueue.first()->cutIn(), m_exportQueue.first()->cutOut() );
-#else
-        writeMlvAudioToWaveCut( m_pMlvObject, wavFileName.toLatin1().data(), m_exportQueue.first()->cutIn(), m_exportQueue.first()->cutOut() );
-#endif
+        wavFileName = exportTempDir->filePath( "audio.wav" );
+        if( !writeExportAudio( m_pMlvObject, wavFileName, m_exportQueue.first() ) )
+        {
+            QMessageBox::critical( this, tr( "File export failed" ), tr( "Could not create the temporary audio file." ) );
+            exportAbort();
+            finish();
+            return;
+        }
+        ffmpegAudioCommand = QString( "-i %1 -c:a " ).arg( ffmpegScratchPath( wavFileName, false ) );
         if( m_codecProfile == CODEC_H264 || m_codecProfile == CODEC_H265_8 || m_codecProfile == CODEC_H265_10 || m_codecProfile == CODEC_H265_12 )
-            ffmpegAudioCommand = QString( "-i \"%1\" -c:a aac " ).arg( wavFileName );
-        else if( m_codecProfile == CODEC_VP9 ) ffmpegAudioCommand = QString( "-i \"%1\" -c:a libopus " ).arg( wavFileName );
-        else ffmpegAudioCommand = QString( "-i \"%1\" -c:a copy " ).arg( wavFileName );
+            ffmpegAudioCommand += "aac ";
+        else if( m_codecProfile == CODEC_VP9 ) ffmpegAudioCommand += "libopus ";
+        else ffmpegAudioCommand += "copy ";
     }
 
     //If audio only, exit here
-    if( m_codecProfile == CODEC_AUDIO_ONLY )
+    if( audioOnly )
     {
-        static int numberOfJobs = 1;
-        static int jobNumber = 0;
+        const int numberOfJobs = m_exportRunning ? m_exportJobCount : m_exportQueue.size();
+        const int jobNumber = numberOfJobs - m_exportQueue.size() + 1;
 
-        if( ++jobNumber == 1 )
+        if( jobNumber == 1 || !m_pStatusDialog->isVisible() )
         {
-            numberOfJobs = m_exportQueue.size();
-
             m_pStatusDialog->ui->progressBar->setMaximum( numberOfJobs );
             m_pStatusDialog->ui->progressBar->setValue( 0 );
             m_pStatusDialog->ui->totalProgressBar->hide();
@@ -1897,11 +2125,6 @@ void MainWindow::startExportPipe(QString fileName)
         m_pStatusDialog->ui->progressBar->setValue( jobNumber );
         qApp->processEvents();
 
-        if( jobNumber == numberOfJobs )
-        {
-            jobNumber = 0;
-        }
-
         if( !doesMlvHaveAudio( m_pMlvObject ) )
         {
             //Hide Status Dialog
@@ -1909,6 +2132,7 @@ void MainWindow::startExportPipe(QString fileName)
             qApp->processEvents();
 
             //Then show error
+            m_exportBatchFailed = true;
             int ret = QMessageBox::critical( this,
                                              tr( "%1 – Export file error" ).arg( APPNAME ),
                                              tr( "No audio track available in MLV for export.\nHow do you like to proceed?" ),
@@ -1920,56 +2144,64 @@ void MainWindow::startExportPipe(QString fileName)
                 exportAbort();
             }
         }
-
-        //Delete wav file if aborted
-        if( m_exportAbortPressed && confirmAbort() )
+        else if( !m_exportQueue.isEmpty() && !(m_exportAbortPressed && confirmAbort()) )
         {
-            QFile *file = new QFile( wavFileName );
-            if( file->exists() ) file->remove();
-            delete file;
+            if( !canReplaceExportFile( fileName ) || !writeExportAudio( m_pMlvObject, fileName, m_exportQueue.first() ) )
+            {
+                QMessageBox::critical( this, tr( "File export failed" ), tr( "Could not save %1." ).arg( fileName ) );
+                exportAbort();
+            }
         }
-
-        //If we don't like amaze we switch it off again
-        if( !ui->actionAlwaysUseAMaZE->isChecked() ) { setMlvDontAlwaysUseAmaze( m_pMlvObject ); }
-
-        //Enable GUI drawing
-        m_dontDraw = false;
-
-        //Emit Ready-Signal
-        emit exportReady();
+        finish();
         return;
     }
 
-    //StatusDialog
-    m_pStatusDialog->ui->progressBar->setMaximum( m_exportQueue.first()->cutOut() - m_exportQueue.first()->cutIn() + 1 );
+    const uint32_t cutInFrame = m_exportQueue.first()->cutIn() - 1;
+    const uint32_t exportFrames = exportFrameCount( m_exportQueue.first() );
+    if( !exportFrames || m_exportQueue.first()->cutOut() > getMlvFrames( m_pMlvObject ) )
+    {
+        m_exportBatchFailed = true;
+        QMessageBox::critical( this, APPNAME, tr( "The selected frame range is outside the clip." ) );
+        finish();
+        return;
+    }
+    m_pStatusDialog->ui->progressBar->setMaximum( exportFrames );
     m_pStatusDialog->ui->progressBar->setValue( 0 );
     m_pStatusDialog->open();
 
     //HDR detection check
     bool isHdrClip = false;
-    if( m_hdrExport && ( getMlvFrames( m_pMlvObject ) >= 2 ) )
+    const bool averageTiff = m_codecProfile == CODEC_TIFF && m_codecOption == CODEC_TIFF_AVG;
+    if( m_hdrExport && exportFrames >= 2 )
     {
         //Buffer
-        uint32_t frameSize = getMlvWidth( m_pMlvObject ) * getMlvHeight( m_pMlvObject ) * 3;
+        const size_t frameSize = size_t( getMlvWidth( m_pMlvObject ) ) * getMlvHeight( m_pMlvObject ) * 3;
         uint16_t * imgBuffer;
         imgBuffer = ( uint16_t* )malloc( frameSize * sizeof( uint16_t ) );
+        if( !imgBuffer )
+        {
+            m_exportBatchFailed = true;
+            QMessageBox::critical( this, APPNAME, tr( "Cannot allocate the export buffer." ) );
+            finish();
+            return;
+        }
 
         //Take 2 pics from the middle of the clip
-        uint8_t frameNum = getMlvFrames( m_pMlvObject ) / 2 - 1;
+        uint32_t frameNum = cutInFrame + exportFrames / 2 - 1;
 
         //Get 1st picture, and lock render thread... there can only be one!
         m_pRenderThread->lock();
         getMlvProcessedFrame16( m_pMlvObject, frameNum, imgBuffer, QThread::idealThreadCount() );
         m_pRenderThread->unlock();
         double average1 = 0;
-        for( uint32_t i = 0; i < frameSize; i++ ) average1 += imgBuffer[i];
+        for( size_t sample = 0; sample < frameSize; ++sample ) average1 += imgBuffer[sample];
 
         //Get 2nd picture, and lock render thread... there can only be one!
         m_pRenderThread->lock();
         getMlvProcessedFrame16( m_pMlvObject, frameNum+1, imgBuffer, QThread::idealThreadCount() );
         m_pRenderThread->unlock();
         double average2 = 0;
-        for( uint32_t i = 0; i < frameSize; i++ ) average2 += imgBuffer[i];
+        for( size_t sample = 0; sample < frameSize; ++sample ) average2 += imgBuffer[sample];
 
         //Compare pictures
         if( average2 == 0 ) average2 = 1;
@@ -2008,25 +2240,17 @@ void MainWindow::startExportPipe(QString fileName)
     if( m_hdrExport && isHdrClip )
         hdrString = QString( ",tblend=all_mode=average" );
 
-    if( m_codecProfile == CODEC_TIFF && m_codecOption == CODEC_TIFF_AVG )
+    if( averageTiff )
     {
-        int frames = m_exportQueue.first()->cutOut() - m_exportQueue.first()->cutIn() + 1;
-        if( frames > 128 ) frames = 128;
-        hdrString = QString( ",tmix=frames=%1" ).arg( frames );
+        hdrString = QString( ",tmix=frames=%1" ).arg( exportFrames );
     }
 
     //Vidstab, 2nd pass
     QString vidstabString = QString( "" );
-#ifdef Q_OS_WIN
-    QString vidstabFile = QString( "\"tmp_transform_vectors.trf\"" );
-#elif defined( Q_OS_LINUX )
-    QString vidstabFile = QString( "\"%1/tmp_transform_vectors.trf\"" )
-            .arg( QFileInfo( m_exportQueue.first()->fileName() ).absolutePath() );
-#else
-    QString vidstabFile = QString( "\"%1/tmp_transform_vectors.trf\"" ).arg( QCoreApplication::applicationDirPath() );
-#endif
-    if( m_exportQueue.first()->vidStabEnabled() && m_codecProfile == CODEC_H264 )
+    QString vidstabFile;
+    if( stabilize )
     {
+        vidstabFile = ffmpegScratchPath( exportTempDir->filePath( "transform_vectors.trf" ), true );
         if( m_exportQueue.first()->vidStabTripod() )
         {
             vidstabString = QString( ",vidstabtransform=input=%1:tripod=1" )
@@ -2114,14 +2338,14 @@ void MainWindow::startExportPipe(QString fileName)
     }
     else if( m_codecProfile == CODEC_CINEFORM_10 || m_codecProfile == CODEC_CINEFORM_12 ) // resolution must be multiple of 16
     {
-        if( width != width + (width % 16) )
+        if( width % 16 )
         {
-            width += width % 16;
+            width += 16 - width % 16;
             scaled = true;
         }
-        if( height != height + (height % 16) )
+        if( height % 16 )
         {
-            height += height % 16;
+            height += 16 - height % 16;
             scaled = true;
         }
     }
@@ -2144,11 +2368,12 @@ void MainWindow::startExportPipe(QString fileName)
     //We need it later for multipass
     QString ffmpegCommand = program;
 
-    QString output = fileName.left( fileName.lastIndexOf( "." ) );
+    const QFileInfo requested( fileName );
+    QString output = requested.dir().filePath( requested.completeBaseName() );
     QString resolution = QString( "%1x%2" ).arg( width ).arg( height );
 
     //VidStab: First pass
-    if( m_exportQueue.first()->vidStabEnabled() && m_codecProfile == CODEC_H264 )
+    if( stabilize )
     {
         QString stabCmd;
         if( m_exportQueue.first()->vidStabTripod() )
@@ -2180,12 +2405,15 @@ void MainWindow::startExportPipe(QString fileName)
         if( !( pPipeStab = popen( stabCmd.toLatin1().data(), "wb" ) ) )
     #endif
         {
+            m_exportBatchFailed = true;
             QMessageBox::critical( this, tr( "File export failed" ), tr( "Could not export with ffmpeg." ) );
+            finish();
+            return;
         }
         else
         {
             //Buffer
-            uint32_t frameSize = getMlvWidth( m_pMlvObject ) * getMlvHeight( m_pMlvObject ) * 3;
+            const size_t frameSize = size_t( getMlvWidth( m_pMlvObject ) ) * getMlvHeight( m_pMlvObject ) * 3;
             uint16_t * imgBuffer;
             imgBuffer = ( uint16_t* )malloc( frameSize * sizeof( uint16_t ) );
 
@@ -2193,17 +2421,16 @@ void MainWindow::startExportPipe(QString fileName)
             uint32_t totalFrames = 0;
             for( int i = 0; i < m_exportQueue.size(); i++ )
             {
-                totalFrames += m_exportQueue.at(i)->cutOut() - m_exportQueue.at(i)->cutIn() + 1;
+                totalFrames += exportFrameCount( m_exportQueue.at(i) );
             }
 
             //Build buffer
-            uint16_t * imgBufferScaled;
-            imgBufferScaled = ( uint16_t* )malloc( width * height * 3 * sizeof( uint16_t ) );
+            uint16_t *imgBufferScaled = scaled ? (uint16_t *)malloc( size_t( width ) * height * 3 * sizeof( uint16_t ) ) : nullptr;
 
+            bool pipeOk = imgBuffer && (!scaled || imgBufferScaled) && setvbuf( pPipeStab, nullptr, _IONBF, 0 ) == 0;
             //Get all pictures and send to pipe
-            for( uint32_t i = (m_exportQueue.first()->cutIn() - 1); i < m_exportQueue.first()->cutOut(); i++ )
+            for( uint32_t i = cutInFrame; pipeOk && i < cutInFrame + exportFrames; i++ )
             {
-                if( m_codecProfile == CODEC_TIFF && m_codecOption == CODEC_TIFF_AVG && i > 128 ) break;
 
                 if( scaled )
                 {
@@ -2224,9 +2451,6 @@ void MainWindow::startExportPipe(QString fileName)
                                                height,
                                                3, 0, &vars );
 
-                    //Write to pipe
-                    fwrite(imgBufferScaled, sizeof( uint16_t ), width * height * 3, pPipeStab);
-                    fflush(pPipeStab);
                 }
                 else
                 {
@@ -2235,10 +2459,9 @@ void MainWindow::startExportPipe(QString fileName)
                     getMlvProcessedFrame16( m_pMlvObject, i, imgBuffer, QThread::idealThreadCount() );
                     m_pRenderThread->unlock();
 
-                    //Write to pipe
-                    fwrite(imgBuffer, sizeof( uint16_t ), frameSize, pPipeStab);
-                    fflush(pPipeStab);
                 }
+                pipeOk = writeExportFrame( pPipeStab, scaled ? imgBufferScaled : imgBuffer, (size_t)width * height * 3 );
+                if( !pipeOk ) break;
 
                 uint32_t framesToDo = totalFrames - ( ( i - ( m_exportQueue.first()->cutIn() - 1 ) + 1 ) >> 1 );
 
@@ -2266,147 +2489,84 @@ void MainWindow::startExportPipe(QString fileName)
                 if( m_exportAbortPressed && confirmAbort() ) break;
             }
             //Close pipe
-            if( pclose( pPipeStab ) != 0 )
-            {
-                staberr = true;
-                QMessageBox::critical( this, tr( "File export failed" ), tr( "FFmpeg closed unexpectedly during stabilization.\n\nFile %1 was not exported completely." ).arg( fileName ) );
-            }
+            const int status = pclose( pPipeStab );
             free( imgBufferScaled );
             free( imgBuffer );
+            if( !pipeOk || status != 0 || m_exportAbortPressed || m_exportQueue.isEmpty() )
+            {
+                m_exportBatchFailed = true;
+                if( !m_exportAbortPressed )
+                    QMessageBox::critical( this, tr( "File export failed" ), tr( "FFmpeg closed unexpectedly during stabilization.\n\nFile %1 was not exported completely." ).arg( fileName ) );
+                finish();
+                return;
+            }
         }
     }
 
+    const QString sequenceFolder = output;
     if( m_codecProfile == CODEC_TIFF )
     {
         if( m_codecOption == CODEC_TIFF_SEQ )
         {
-            //Creating a folder with the initial filename
-            QString folderName = QFileInfo( fileName ).path();
-            QString shortFileName = QFileInfo( fileName ).fileName();
-            folderName.append( "/" )
-                    .append( shortFileName.left( shortFileName.lastIndexOf( "." ) ) );
+            output = sequenceFolder + "/" + requested.completeBaseName() + "_%06d.tif";
 
-            QDir dir;
-            dir.mkpath( folderName );
-
-            //Now add the numbered filename
-            output = folderName;
-            output.append( "/" )
-                    .append( shortFileName.left( shortFileName.lastIndexOf( "." ) ) )
-                    .append( QString( "_%06d.tif" ) );
-
-            program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v tiff -pix_fmt %3 -start_number %4 -color_primaries %5 -color_trc %5 -colorspace bt709 %6\"%7\"" )
+            program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v tiff -pix_fmt %3 -start_number %4 -color_primaries %5 -color_trc %5 -colorspace bt709 %6" )
                         .arg( fps )
                         .arg( resolution )
                         .arg( "rgb48" )
                         .arg( m_exportQueue.first()->cutIn() - 1 )
                         .arg( colorTag )
-                        .arg( resizeFilter )
-                        .arg( output ) );
-
-            //copy wav to the location, ffmpeg does not like to do it for us :-(
-            if( m_audioExportEnabled && doesMlvHaveAudio( m_pMlvObject ) )
-            {
-                QFile::copy( wavFileName, QString( "%1/%2.wav" ).arg( folderName ).arg( shortFileName.left( shortFileName.lastIndexOf( "." ) ) ) );
-            }
-            //Setup for scripting
-            m_pScripting->setNextScriptInputTiff( getMlvFramerate( m_pMlvObject ), folderName );
+                        .arg( resizeFilter ) );
         }
         else
         {
             output.append( QString( ".tif" ) );
-            program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v tiff -pix_fmt %3 -color_primaries %4 -color_trc %4 -colorspace bt709 %5\"%6\"" )
+            program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v tiff -update 1 -pix_fmt %3 -color_primaries %4 -color_trc %4 -colorspace bt709 %5" )
                         .arg( fps )
                         .arg( resolution )
                         .arg( "rgb48" )
                         .arg( colorTag )
-                        .arg( resizeFilter )
-                        .arg( output ) );
+                        .arg( resizeFilter ) );
         }
     }
     else if( m_codecProfile == CODEC_PNG )
     {
-        //Creating a folder with the initial filename
-        QString folderName = QFileInfo( fileName ).path();
-        QString shortFileName = QFileInfo( fileName ).fileName();
-        folderName.append( "/" )
-                .append( shortFileName.left( shortFileName.lastIndexOf( "." ) ) );
-
-        QDir dir;
-        dir.mkpath( folderName );
-
         QString pngDepth;
         if( m_codecOption == CODEC_PNG_16 ) pngDepth = "rgb48";
         else pngDepth = "rgb24";
 
-        //Now add the numbered filename
-        output = folderName;
-        output.append( "/" )
-                .append( shortFileName.left( shortFileName.lastIndexOf( "." ) ) )
-                .append( QString( "_%06d.png" ) );
+        output = sequenceFolder + "/" + requested.completeBaseName() + "_%06d.png";
 
-        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v png -pix_fmt %3 -start_number %4 -color_primaries %5 -color_trc %5 -colorspace bt709 %6\"%7\"" )
+        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v png -pix_fmt %3 -start_number %4 -color_primaries %5 -color_trc %5 -colorspace bt709 %6" )
                     .arg( fps )
                     .arg( resolution )
                     .arg( pngDepth )
                     .arg( m_exportQueue.first()->cutIn() - 1 )
                     .arg( colorTag )
-                    .arg( resizeFilter )
-                    .arg( output ) );
-
-        //copy wav to the location, ffmpeg does not like to do it for us :-(
-        if( m_audioExportEnabled && doesMlvHaveAudio( m_pMlvObject ) )
-        {
-            QFile::copy( wavFileName, QString( "%1/%2.wav" ).arg( folderName ).arg( shortFileName.left( shortFileName.lastIndexOf( "." ) ) ) );
-        }
-        //Setup for scripting
-        m_pScripting->setNextScriptInputTiff( getMlvFramerate( m_pMlvObject ), folderName );
+                    .arg( resizeFilter ) );
     }
     else if( m_codecProfile == CODEC_JPG2K && m_codecOption == CODEC_JPG2K_SEQ )
     {
-        //Creating a folder with the initial filename
-        QString folderName = QFileInfo( fileName ).path();
-        QString shortFileName = QFileInfo( fileName ).fileName();
-        folderName.append( "/" )
-                .append( shortFileName.left( shortFileName.lastIndexOf( "." ) ) );
+        output = sequenceFolder + "/" + requested.completeBaseName() + "_%06d.jp2";
 
-        QDir dir;
-        dir.mkpath( folderName );
-
-        //Now add the numbered filename
-        output = folderName;
-        output.append( "/" )
-                .append( shortFileName.left( shortFileName.lastIndexOf( "." ) ) )
-                .append( QString( "_%06d.jp2" ) );
-
-        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v jpeg2000 -pix_fmt %3 -start_number %4 -color_primaries %5 -color_trc %5 -colorspace bt709 %6\"%7\"" )
+        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v jpeg2000 -pix_fmt %3 -start_number %4 -color_primaries %5 -color_trc %5 -colorspace bt709 %6" )
                     .arg( fps )
                     .arg( resolution )
                     .arg( "yuv444p" )
                     .arg( m_exportQueue.first()->cutIn() - 1 )
                     .arg( colorTag )
-                    .arg( resizeFilter )
-                    .arg( output ) );
-
-        //copy wav to the location, ffmpeg does not like to do it for us :-(
-        if( m_audioExportEnabled && doesMlvHaveAudio( m_pMlvObject ) )
-        {
-            QFile::copy( wavFileName, QString( "%1/%2.wav" ).arg( folderName ).arg( shortFileName.left( shortFileName.lastIndexOf( "." ) ) ) );
-        }
-        //Setup for scripting
-        m_pScripting->setNextScriptInputTiff( getMlvFramerate( m_pMlvObject ), folderName );
+                    .arg( resizeFilter ) );
     }
     else if( m_codecProfile == CODEC_JPG2K && m_codecOption == CODEC_JPG2K_MOV )
     {
         output.append( QString( ".mov" ) );
 
-        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v jpeg2000 -pix_fmt %3 -color_primaries %4 -color_trc %4 -colorspace bt709 %5\"%6\"" )
+        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v jpeg2000 -pix_fmt %3 -color_primaries %4 -color_trc %4 -colorspace bt709 %5" )
                     .arg( fps )
                     .arg( resolution )
                     .arg( "yuv444p" )
                     .arg( colorTag )
-                    .arg( resizeFilter )
-                    .arg( output ) );
+                    .arg( resizeFilter ) );
     }
     else if( m_codecProfile == CODEC_AVI )
     {
@@ -2431,24 +2591,22 @@ void MainWindow::startExportPipe(QString fileName)
                 break;
         }
 
-        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v %3 -pix_fmt %4 %5\"%6\"" )
+        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v %3 -pix_fmt %4 %5" )
                     .arg( fps )
                     .arg( resolution )
                     .arg( option3 )
                     .arg( option4 )
-                    .arg( resizeFilter )
-                    .arg( output ) );
+                    .arg( resizeFilter ) );
     }
     else if( m_codecProfile == CODEC_MJPEG )
     {
         output.append( QString( ".avi" ) );
-        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v %3 -pix_fmt %4 -q:v 2 -huffman optimal -an -vtag MJPG %5\"%6\"" )
+        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v %3 -pix_fmt %4 -q:v 2 -huffman optimal -an -vtag MJPG %5" )
                     .arg( fps )
                     .arg( resolution )
                     .arg( "mjpeg" )
                     .arg( "yuvj444p" )
-                    .arg( resizeFilter )
-                    .arg( output ) );
+                    .arg( resizeFilter ) );
     }
     else if( m_codecProfile == CODEC_FFVHUFF )
     {
@@ -2469,13 +2627,12 @@ void MainWindow::startExportPipe(QString fileName)
                 break;
         }
 
-        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v %3 -pix_fmt %4 %5\"%6\"" )
+        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v %3 -pix_fmt %4 %5" )
                     .arg( fps )
                     .arg( resolution )
                     .arg( "ffvhuff" )
                     .arg( option )
-                    .arg( resizeFilter )
-                    .arg( output ) );
+                    .arg( resizeFilter ) );
     }
     else if( m_codecProfile == CODEC_H264 )
     {
@@ -2489,14 +2646,13 @@ void MainWindow::startExportPipe(QString fileName)
         else
             quality = 24;
 
-        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v libx264 -preset medium -crf %3 -pix_fmt %4 -color_primaries %5 -color_trc %5 -colorspace bt709 %6\"%7\"" )
+        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v libx264 -preset medium -crf %3 -pix_fmt %4 -color_primaries %5 -color_trc %5 -colorspace bt709 %6" )
                     .arg( fps )
                     .arg( resolution )
                     .arg( quality )
                     .arg( "yuv420p" )
                     .arg( colorTag )
-                    .arg( resizeFilter )
-                    .arg( output ) );
+                    .arg( resizeFilter ) );
     }
     else if( m_codecProfile == CODEC_H265_8 || m_codecProfile == CODEC_H265_10 || m_codecProfile == CODEC_H265_12 )
     {
@@ -2515,14 +2671,13 @@ void MainWindow::startExportPipe(QString fileName)
         else
             quality = 24;
 
-        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v libx265 -preset medium -crf %3 -tag:v hvc1 -pix_fmt %4 -color_primaries %5 -color_trc %5 -colorspace bt709 %6\"%7\"" )
+        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v libx265 -preset medium -crf %3 -tag:v hvc1 -pix_fmt %4 -color_primaries %5 -color_trc %5 -colorspace bt709 %6" )
                     .arg( fps )
                     .arg( resolution )
                     .arg( quality )
                     .arg( bitdepth )
                     .arg( colorTag )
-                    .arg( resizeFilter )
-                    .arg( output ) );
+                    .arg( resizeFilter ) );
     }
     else if( m_codecProfile == CODEC_DNXHR )
     {
@@ -2562,14 +2717,13 @@ void MainWindow::startExportPipe(QString fileName)
         else if( fps == QString( "59.94" ) || fps == QString( "59,94" ) || getFramerate() == 60000.0/1001.0 ) optionFps = ",fps=60000/1001";
         resizeFilter.insert( resizeFilter.indexOf( "=bt709" )+6, optionFps );
 
-        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v dnxhd %3%4 -color_primaries %5 -color_trc %5 -colorspace bt709 %6\"%7\"" )
+        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v dnxhd %3%4 -color_primaries %5 -color_trc %5 -colorspace bt709 %6" )
                     .arg( fps )
                     .arg( resolution )
                     .arg( option )
                     .arg( format )
                     .arg( colorTag )
-                    .arg( resizeFilter )
-                    .arg( output ) );
+                    .arg( resizeFilter ) );
     }
     else if( m_codecProfile == CODEC_DNXHD )
     {
@@ -2635,17 +2789,16 @@ void MainWindow::startExportPipe(QString fileName)
         if( error )
         {
             QMessageBox::critical( this, tr( "File export failed" ), tr( "Unsupported framerate!" ) );
-            //Emit Ready-Signal
-            emit exportReady();
+            m_exportBatchFailed = true;
+            finish();
             return;
         }
 
-        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v dnxhd %3 -color_primaries %4 -color_trc %4 -colorspace bt709 \"%5\"" )
+        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v dnxhd %3 -color_primaries %4 -color_trc %4 -colorspace bt709 " )
                     .arg( fps )
                     .arg( resolution )
                     .arg( option )
-                    .arg( colorTag )
-                    .arg( output ) );
+                    .arg( colorTag ) );
     }
     else if( m_codecProfile == CODEC_CINEFORM_10 || m_codecProfile == CODEC_CINEFORM_12 )
     {
@@ -2655,14 +2808,13 @@ void MainWindow::startExportPipe(QString fileName)
         if( m_codecProfile == CODEC_CINEFORM_10 ) mode = "yuv422p10le"; //10bit
         else mode = "gbrp12le"; //12bit
 
-        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v cfhd -quality %3 -pix_fmt %4 -color_primaries %5 -color_trc %5 -colorspace bt709 %6\"%7\"" )
+        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v cfhd -quality %3 -pix_fmt %4 -color_primaries %5 -color_trc %5 -colorspace bt709 %6" )
                            .arg( fps )
                            .arg( resolution )
                            .arg( quality )
                            .arg( mode )
                            .arg( colorTag )
-                           .arg( resizeFilter )
-                           .arg( output ) );
+                           .arg( resizeFilter ) );
     }
     else if( m_codecProfile == CODEC_VP9 )
     {
@@ -2674,14 +2826,13 @@ void MainWindow::startExportPipe(QString fileName)
         else
             quality = "-crf 18 -b:v 0";
 
-        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v libvpx-vp9 %3 -pix_fmt %4 -color_primaries %5 -color_trc %5 -colorspace bt709 %6\"%7\"" )
+        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v libvpx-vp9 %3 -pix_fmt %4 -color_primaries %5 -color_trc %5 -colorspace bt709 %6" )
                     .arg( fps )
                     .arg( resolution )
                     .arg( quality )
                     .arg( "yuv420p" )
                     .arg( colorTag )
-                    .arg( resizeFilter )
-                    .arg( output ) );
+                    .arg( resizeFilter ) );
     }
     else
     {
@@ -2693,15 +2844,14 @@ void MainWindow::startExportPipe(QString fileName)
         else pixFmt = QString( "yuv444p10" );
 
         output.append( QString( ".mov" ) );
-        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v %3 -profile:v %4 -pix_fmt %5 -color_primaries %6 -color_trc %6 -colorspace bt709 %7\"%8\"" )
+        program.append( QString( " -r %1 -y -f rawvideo -s %2 -pix_fmt rgb48 -i - -c:v %3 -profile:v %4 -pix_fmt %5 -color_primaries %6 -color_trc %6 -colorspace bt709 %7" )
                     .arg( fps )
                     .arg( resolution )
                     .arg( option )
                     .arg( m_codecProfile )
                     .arg( pixFmt )
                     .arg( colorTag )
-                    .arg( resizeFilter )
-                    .arg( output ) );
+                    .arg( resizeFilter ) );
     }
     //There is a %5 in the string, so another arg is not possible - so do that:
     program.insert( program.indexOf( "-c:v" ), ffmpegAudioCommand );
@@ -2719,7 +2869,53 @@ void MainWindow::startExportPipe(QString fileName)
         program.insert( program.indexOf( "-c:v" ), pass3 );
     }
 
-    if( ( m_exportQueue.first()->vidStabEnabled() && staberr == false ) || !m_exportQueue.first()->vidStabEnabled() )
+    if( !sequence && output.compare( fileName, Qt::CaseInsensitive ) == 0 ) output = fileName;
+    QTemporaryDir staged( requested.absolutePath() + "/.MLVApp-export-XXXXXX" );
+    const QString stagedPattern = staged.filePath( (sequence ? "frame_%06d." : "result.") + QFileInfo( output ).suffix() );
+    const QString encoderPath = sequence ? QString( staged.path() ).replace( "%", "%%" ) + "/" + QFileInfo( stagedPattern ).fileName() : stagedPattern;
+    program += " " + ffmpegScratchPath( encoderPath, false );
+    auto publish = [&]() {
+        if( !sequence ) return canReplaceExportFile( output ) && publishExport( stagedPattern, output );
+        const bool folderExisted = QFileInfo( sequenceFolder ).exists();
+        if( !canCreateExportDirectory( sequenceFolder ) || !QDir().mkpath( sequenceFolder ) ) return false;
+        const QDir folder( sequenceFolder );
+        const QDir scratch( staged.path() );
+        const QStringList frames = scratch.entryList( QStringList( "frame_*" ), QDir::Files, QDir::Name );
+        auto fail = [&]() {
+            if( !folderExisted ) QDir().rmdir( sequenceFolder );
+            return false;
+        };
+        if( frames.isEmpty() ) return fail();
+        if( !isHdrClip && m_smoothFilterSetting == SMOOTH_FILTER_OFF && uint32_t( frames.size() ) != exportFrames ) return fail();
+        auto destination = [&]( const QString &frame ) {
+            return folder.filePath( requested.completeBaseName() + frame.mid( 5 ) );
+        };
+        QStringList sources;
+        QStringList destinations;
+        for( const QString &frame : frames )
+        {
+            if( !canReplaceExportFile( destination( frame ) ) ) return fail();
+            sources.append( scratch.filePath( frame ) );
+            destinations.append( destination( frame ) );
+        }
+        if( withAudio )
+        {
+            const QString wave = folder.filePath( requested.completeBaseName() + ".wav" );
+            const QString stagedWave = scratch.filePath( "audio.wav" );
+            if( !canReplaceExportFile( wave ) || !writeExportAudio( m_pMlvObject, stagedWave, m_exportQueue.first() ) ) return fail();
+            sources.append( stagedWave );
+            destinations.append( wave );
+        }
+        if( !publishExportBatch( sources, destinations, staged.path() ) ) return fail();
+        m_pScripting->setNextScriptInputTiff( getMlvFramerate( m_pMlvObject ), sequenceFolder );
+        return true;
+    };
+    if( !staged.isValid() || ( sequence ? !canCreateExportDirectory( output ) : !canReplaceExportFile( output ) ) )
+    {
+        QMessageBox::critical( this, APPNAME, tr( "Cannot safely replace %1. Choose a different export file." ).arg( output ) );
+        exportAbort();
+    }
+    else
     {
         //Try to open pipe
         FILE *pPipe;
@@ -2730,12 +2926,13 @@ void MainWindow::startExportPipe(QString fileName)
     if( !( pPipe = popen( program.toLatin1().data(), "wb" ) ) )
 #endif
         {
+            m_exportBatchFailed = true;
             QMessageBox::critical( this, tr( "File export failed" ), tr( "Could not export with ffmpeg." ) );
         }
         else
         {
             //Buffer
-            uint32_t frameSize = getMlvWidth( m_pMlvObject ) * getMlvHeight( m_pMlvObject ) * 3;
+            const size_t frameSize = size_t( getMlvWidth( m_pMlvObject ) ) * getMlvHeight( m_pMlvObject ) * 3;
             uint16_t * imgBuffer;
             imgBuffer = ( uint16_t* )malloc( frameSize * sizeof( uint16_t ) );
 
@@ -2743,12 +2940,11 @@ void MainWindow::startExportPipe(QString fileName)
             uint32_t totalFrames = 0;
             for( int i = 0; i < m_exportQueue.size(); i++ )
             {
-                totalFrames += m_exportQueue.at(i)->cutOut() - m_exportQueue.at(i)->cutIn() + 1;
+                totalFrames += exportFrameCount( m_exportQueue.at(i) );
             }
 
             //Build buffer
-            uint16_t * imgBufferScaled;
-            imgBufferScaled = ( uint16_t* )malloc( width * height * 3 * sizeof( uint16_t ) );
+            uint16_t *imgBufferScaled = scaled ? (uint16_t *)malloc( size_t( width ) * height * 3 * sizeof( uint16_t ) ) : nullptr;
 
             //Persist scaling pool and resizer across frames when scaled is true
             std::unique_ptr<avir_scale_thread_pool> p_scaling_pool;
@@ -2762,16 +2958,13 @@ void MainWindow::startExportPipe(QString fileName)
                 p_image_resizer.reset(new avir::CImageResizer<>( 16, 0, roptions ));
             }
 
-            uint32_t cutInFrame = m_exportQueue.first()->cutIn() - 1;
-            uint32_t cutOutFrame = m_exportQueue.first()->cutOut();
-
             QElapsedTimer statusTimer;
             statusTimer.start();
 
+            bool pipeOk = imgBuffer && (!scaled || imgBufferScaled) && setvbuf( pPipe, nullptr, _IONBF, 0 ) == 0;
             //Get all pictures and send to pipe
-            for( uint32_t i = cutInFrame; i < cutOutFrame; i++ )
+            for( uint32_t i = cutInFrame; pipeOk && i < cutInFrame + exportFrames; i++ )
             {
-                if( m_codecProfile == CODEC_TIFF && m_codecOption == CODEC_TIFF_AVG && i > 128 ) break;
 
                 if( scaled )
                 {
@@ -2788,8 +2981,6 @@ void MainWindow::startExportPipe(QString fileName)
                                                height,
                                                3, 0, &vars );
 
-                    //Write to pipe
-                    fwrite(imgBufferScaled, sizeof( uint16_t ), width * height * 3, pPipe);
                 }
                 else
                 {
@@ -2798,13 +2989,13 @@ void MainWindow::startExportPipe(QString fileName)
                     getMlvProcessedFrame16( m_pMlvObject, i, imgBuffer, QThread::idealThreadCount() );
                     m_pRenderThread->unlock();
 
-                    //Write to pipe
-                    fwrite(imgBuffer, sizeof( uint16_t ), frameSize, pPipe);
                 }
+                pipeOk = writeExportFrame( pPipe, scaled ? imgBufferScaled : imgBuffer, (size_t)width * height * 3 );
+                if( !pipeOk ) break;
 
                 //Set Status (throttled to ~100ms intervals to keep UI and abort responsive)
                 uint32_t currentProgress = i - cutInFrame + 1;
-                uint32_t totalClipFrames = cutOutFrame - cutInFrame;
+                uint32_t totalClipFrames = exportFrames;
                 if( statusTimer.elapsed() >= 100 || currentProgress == totalClipFrames )
                 {
                     statusTimer.restart();
@@ -2818,9 +3009,10 @@ void MainWindow::startExportPipe(QString fileName)
                     }
                     else
                     {
-                        uint32_t framesToDo = totalFrames - ( ( totalFrames + i - ( m_exportQueue.first()->cutIn() - 1 ) + 1 ) >> 1 );
+                        const uint32_t done = ( exportFrames + currentProgress ) >> 1;
+                        uint32_t framesToDo = totalFrames - done;
 
-                        m_pStatusDialog->ui->progressBar->setValue( ( totalFrames + i - ( m_exportQueue.first()->cutIn() - 1 ) + 1 ) >> 1 );
+                        m_pStatusDialog->ui->progressBar->setValue( done );
                         m_pStatusDialog->totalProgressBar( framesToDo );
                         m_pStatusDialog->drawTimeFromToDoFrames( framesToDo );
                     }
@@ -2844,53 +3036,56 @@ void MainWindow::startExportPipe(QString fileName)
                 //Abort pressed? -> End the loop
                 if( m_exportAbortPressed && confirmAbort() ) break;
             }
-            fflush(pPipe);
             //Close pipe
-            if( pclose( pPipe ) != 0 )
+            const int status = pclose( pPipe );
+            if( !m_exportAbortPressed && (status != 0 || !pipeOk) )
             {
+                m_exportBatchFailed = true;
                 QMessageBox::critical( this, tr( "File export failed" ), tr( "FFmpeg closed unexpectedly during export.\n\nFile %1 was not exported completely." ).arg( fileName ) );
+            }
+            else if( !m_exportAbortPressed && !publish() )
+            {
+                m_exportBatchFailed = true;
+                QMessageBox::critical( this, tr( "File export failed" ), tr( "Could not save %1." ).arg( fileName ) );
             }
             free( imgBufferScaled );
             free( imgBuffer );
         }
     }
 
-    //Delete wav file
-    QFile *file = new QFile( wavFileName );
-    if( file->exists() ) file->remove();
-    delete file;
-
-    //Delete tmp vidstab file
-    vidstabFile.replace( "\"", "" );
-    file = new QFile( vidstabFile );
-    if( file->exists() ) file->remove();
-    delete file;
-
-    //Delete file if aborted
-    /*if( m_exportAbortPressed )
-    {
-        file = new QFile( fileName );
-        if( file->exists() ) file->remove();
-        delete file;
-    }*/
-
-    //If we don't like amaze we switch it off again
-    if( !ui->actionAlwaysUseAMaZE->isChecked() ) { setMlvDontAlwaysUseAmaze( m_pMlvObject ); }
-
-    //Enable GUI drawing
-    m_dontDraw = false;
-
-    //Emit Ready-Signal
-    emit exportReady();
+    staged.remove();
+    finish();
 }
 
 //CDNG output
 void MainWindow::startExportCdng(QString fileName)
 {
-    mlv_clear_last_error();
-    // Prevents resuming (double-clicks on the pause button) while the parallel loop is still running
-    if( m_pStatusDialog->m_isLoopRunning ) return;
+    if( m_pStatusDialog->m_isLoopRunning || m_exportQueue.isEmpty() ) return;
     m_pStatusDialog->m_isLoopRunning = true;
+    mlv_clear_last_error();
+    auto discardStage = [&]() {
+        if( !m_cdngStagingPath.isEmpty() )
+        {
+            QDir( m_cdngStagingPath ).removeRecursively();
+            m_cdngStagingPath.clear();
+        }
+    };
+    auto fail = [&]( const QString &message ) {
+        m_exportBatchFailed = true;
+        QMessageBox::critical( this, APPNAME, message );
+        m_pStatusDialog->m_isLoopRunning = false;
+        m_dontDraw = false;
+        discardStage();
+        free( m_pExportedFramesArray );
+        m_pExportedFramesArray = nullptr;
+        emit exportReady();
+    };
+    if( isMlvJpeg2000( m_pMlvObject ) )
+        return fail( tr( "CinemaDNG export is not supported for JPEG2000 clips." ) );
+    const uint32_t start = m_exportQueue.first()->cutIn() - 1;
+    const uint32_t end = m_exportQueue.first()->cutOut();
+    if( start >= end || end > getMlvFrames( m_pMlvObject ) )
+        return fail( tr( "The selected frame range is outside the clip." ) );
 
     //Disable GUI drawing
     m_dontDraw = true;
@@ -2904,39 +3099,32 @@ void MainWindow::startExportCdng(QString fileName)
     //enable low level raw fixes (if wanted)
     if( ui->checkBoxRawFixEnable->isChecked() ) m_pMlvObject->llrawproc->fix_raw = 1;
 
-    //Create folders and build name schemes
-    QString pathName = QFileInfo( fileName ).path();
-    fileName = QFileInfo( fileName ).fileName();
-    fileName = fileName.left( fileName.indexOf( '.' ) );
-
-    if( m_codecOption == CODEC_CNDG_DEFAULT ) pathName = pathName.append( "/%1" ).arg( fileName );
-    else pathName = pathName.append( "/%1_1_%2-%3-%4_0001_C0000" )
-            .arg( fileName )
+    const QFileInfo requested( fileName );
+    fileName = requested.completeBaseName();
+    if( fileName.isEmpty() || fileName == "." || fileName == ".." ) return fail( tr( "Invalid export name." ) );
+    QString prefix = fileName;
+    if( m_codecOption != CODEC_CNDG_DEFAULT )
+        prefix += QString( "_1_%1-%2-%3_0001_C0000" )
             .arg( getMlvTmYear( m_pMlvObject ), 2, 10, QChar('0') )
             .arg( getMlvTmMonth( m_pMlvObject ), 2, 10, QChar('0') )
             .arg( getMlvTmDay( m_pMlvObject ), 2, 10, QChar('0') );
-
-    //qDebug() << pathName << fileName;
-    //Create folder
-    QDir dir;
-    dir.mkpath( pathName );
-
-    //Output WAVE
-    if( doesMlvHaveAudio( m_pMlvObject ) && m_audioExportEnabled )
+    const QString pathName = requested.dir().filePath( prefix );
+    if( !canCreateExportDirectory( pathName ) )
+        return fail( tr( "Cannot create the export folder %1." ).arg( pathName ) );
+    if( !m_pExportedFramesArray )
     {
-        QString wavFileName = pathName;
-        if( m_codecOption == CODEC_CNDG_DEFAULT ) wavFileName = wavFileName.append( "/%1.wav" ).arg( fileName );
-        else wavFileName = wavFileName.append( "/%1_1_%2-%3-%4_0001_C0000.wav" )
-            .arg( fileName )
-            .arg( getMlvTmYear( m_pMlvObject ), 2, 10, QChar('0') )
-            .arg( getMlvTmMonth( m_pMlvObject ), 2, 10, QChar('0') )
-            .arg( getMlvTmDay( m_pMlvObject ), 2, 10, QChar('0') );
-        //qDebug() << wavFileName;
-#ifdef Q_OS_UNIX
-        writeMlvAudioToWaveCut( m_pMlvObject, wavFileName.toUtf8().data(), m_exportQueue.first()->cutIn(), m_exportQueue.first()->cutOut() );
-#else
-        writeMlvAudioToWaveCut( m_pMlvObject, wavFileName.toLatin1().data(), m_exportQueue.first()->cutIn(), m_exportQueue.first()->cutOut() );
-#endif
+        QTemporaryDir staging( requested.dir().filePath( ".MLVApp-cdng-XXXXXX" ) );
+        if( !staging.isValid() ) return fail( tr( "Cannot create a private CinemaDNG workspace." ) );
+        m_cdngStagingPath = staging.path();
+        staging.setAutoRemove( false );
+    }
+    if( m_cdngStagingPath.isEmpty() || !QFileInfo( m_cdngStagingPath ).isDir() )
+        return fail( tr( "The CinemaDNG workspace is no longer available." ) );
+    if( !m_pExportedFramesArray && doesMlvHaveAudio( m_pMlvObject ) && m_audioExportEnabled )
+    {
+        const QString wave = QDir( m_cdngStagingPath ).filePath( prefix + ".wav" );
+        if( !writeExportAudio( m_pMlvObject, wave, m_exportQueue.first() ) )
+            return fail( tr( "Could not create the temporary audio file." ) );
     }
 
     //Set aspect ratio of the picture
@@ -2993,31 +3181,32 @@ void MainWindow::startExportCdng(QString fileName)
     }
 
     //Render one single frame for raw correction init
-    uint32_t frameSize = getMlvWidth( m_pMlvObject ) * getMlvHeight( m_pMlvObject ) * 3;
-    uint16_t* imgBuffer;
-    imgBuffer = ( uint16_t* )malloc( frameSize * sizeof( uint16_t ) );
+    const size_t frameSize = size_t( getMlvWidth( m_pMlvObject ) ) * getMlvHeight( m_pMlvObject ) * 3;
+    uint16_t *imgBuffer = (uint16_t *)malloc( frameSize * sizeof( uint16_t ) );
+    if( !imgBuffer ) return fail( tr( "Cannot allocate the export buffer." ) );
     getMlvProcessedFrame16( m_pMlvObject, 0, imgBuffer, QThread::idealThreadCount() );
     free( imgBuffer );
+    char initError[512] = {0};
+    mlv_get_last_error_copy( initError, sizeof(initError) );
+    if( initError[0] ) return fail( QString::fromUtf8( initError ) );
 
     std::atomic<unsigned int> exportedFrames{ 0 };
     std::atomic<unsigned int> exportError{ 0 };
     std::atomic<unsigned int> errorFrame{ 0 };
-
-    uint32_t start = m_exportQueue.first()->cutIn() - 1;
-    uint32_t end = m_exportQueue.first()->cutOut();
 
     if( m_pExportedFramesArray )
     {
         // Count successfully exported frames after resume
         for( uint32_t frame = start; frame < end; frame++ )
         {
-            if( m_pExportedFramesArray[frame] ) exportedFrames++;
+            if( m_pExportedFramesArray[frame - start] ) exportedFrames++;
         }
     }
     else
     {
         // Parallel processing requires an array to track exported frames
-        m_pExportedFramesArray = ( uint32_t* )calloc( end, sizeof( uint32_t ));
+        m_pExportedFramesArray = (uint32_t *)calloc( end - start, sizeof( uint32_t ) );
+        if( !m_pExportedFramesArray ) return fail( tr( "Cannot allocate the frame list." ) );
 
         // StatusDialog
         m_pStatusDialog->ui->progressBar->setMaximum( m_exportQueue.first()->cutOut() - m_exportQueue.first()->cutIn() + 1 );
@@ -3097,76 +3286,67 @@ void MainWindow::startExportCdng(QString fileName)
         if (cDngThreads > dualIsoCap) cDngThreads = dualIsoCap;
     }
 
+    const double exportFps = getFramerate();
+    const int rawState = m_codecProfile - 6;
+    QString propertiesFile = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    propertiesFile.append( "/mlv-dng-params.txt" );
+#ifdef Q_OS_UNIX
+    const QByteArray propertiesPath = propertiesFile.toUtf8();
+#else
+    const QByteArray propertiesPath = QDir::toNativeSeparators( propertiesFile ).toLatin1();
+#endif
+    std::vector<dngObject_t *> workers( cDngThreads, nullptr );
+    std::atomic<bool> stopWorkers{ m_exportAbortPressed || m_pStatusDialog->isPaused() };
     QElapsedTimer uiTimer;
     uiTimer.start();
 
     #pragma omp parallel for schedule(dynamic) num_threads(cDngThreads)
     for( uint32_t frame = start; frame < end; frame++ )
     {
-        if( exportError.load() ||
-            m_exportAbortPressed ||
-            m_pStatusDialog->isPaused() ||
-            m_pExportedFramesArray[frame] )
+        if( exportError.load() || stopWorkers.load() ||
+            m_pExportedFramesArray[frame - start] )
         {
             continue;
         }
 
-        //Init DNG data struct
-        dngObject_t * cinemaDng = initDngObject( m_pMlvObject, m_codecProfile - 6, getFramerate(), picAR);
+#ifdef _OPENMP
+        const int worker = omp_get_thread_num();
+#else
+        const int worker = 0;
+#endif
+        dngObject_t *&cinemaDng = workers[worker];
+        if( !cinemaDng ) cinemaDng = initDngObject( m_pMlvObject, rawState, exportFps, picAR );
 
-        QString dngName;
-        if( m_codecOption == CODEC_CNDG_DEFAULT ) dngName = dngName.append( "%1_%2.dng" )
-                                                                                .arg( fileName )
-                                                                                .arg( getMlvFrameNumber( m_pMlvObject, frame ), 6, 10, QChar('0') );
-        else dngName = dngName.append( "%1_1_%2-%3-%4_0001_C0000_%5.dng" )
-            .arg( fileName )
-            .arg( getMlvTmYear( m_pMlvObject ), 2, 10, QChar('0') )
-            .arg( getMlvTmMonth( m_pMlvObject ), 2, 10, QChar('0') )
-            .arg( getMlvTmDay( m_pMlvObject ), 2, 10, QChar('0') )
-            .arg( getMlvFrameNumber( m_pMlvObject, frame ), 6, 10, QChar('0') );
-
-        QString filePathNr = pathName;
-        filePathNr = filePathNr.append( "/" + dngName );
+        const QString filePathNr = m_cdngStagingPath + "/" + prefix + "_" +
+            QString::number( getMlvFrameNumber( m_pMlvObject, frame ) ).rightJustified( 6, '0' ) + ".dng";
 
         //Save cDNG frame
 #ifdef Q_OS_UNIX
-        QString properties_fn = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-        properties_fn.append("/mlv-dng-params.txt");
-        int error = saveDngFrame( m_pMlvObject, cinemaDng, frame, filePathNr.toUtf8().data(), properties_fn.toUtf8().data() );
+        int error = saveDngFrame( m_pMlvObject, cinemaDng, frame, filePathNr.toUtf8().data(), propertiesPath.constData() );
 #else
-        QString properties_fn = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-        properties_fn.append("\\mlv-dng-params.txt");
-        int error = saveDngFrame( m_pMlvObject, cinemaDng, frame, filePathNr.toLatin1().data(), properties_fn.toLatin1().data() );
+        int error = saveDngFrame( m_pMlvObject, cinemaDng, frame, filePathNr.toLatin1().data(), propertiesPath.constData() );
 #endif
 
-        char errBuf[512] = {0};
-        mlv_get_last_error_copy( errBuf, sizeof(errBuf) );
-        if( error || errBuf[0] != '\0' )
+        if( error )
         {
-            exportError = 1;
-            errorFrame = getMlvFrameNumber( m_pMlvObject, frame );
+            if( !exportError.exchange( 1 ) ) errorFrame = getMlvFrameNumber( m_pMlvObject, frame );
         }
         else
         {
             exportedFrames++;
-            m_pExportedFramesArray[frame] = 1;
+            m_pExportedFramesArray[frame - start] = 1;
         }
 
-        //Free DNG data struct
-        freeDngObject( cinemaDng );
-
         // Only the main GUI thread (thread 0) processes Qt events, throttled to 100ms
-#ifdef _OPENMP
-        if( omp_get_thread_num() == 0 && uiTimer.elapsed() >= 100 )
-#else
-        if( uiTimer.elapsed() >= 100 )
-#endif
+        if( worker == 0 && uiTimer.elapsed() >= 100 )
         {
             uiTimer.restart();
             updateProgress();
             qApp->processEvents();
+            stopWorkers = m_exportAbortPressed || m_pStatusDialog->isPaused();
         }
     }
+    for( auto *worker : workers ) freeDngObject( worker );
 
     // To make progress update nicely to 100%
     updateProgress();
@@ -3180,7 +3360,7 @@ void MainWindow::startExportCdng(QString fileName)
     m_pStatusDialog->m_isLoopRunning = false;
 
     // Ignore abort and disk full if done
-    if( exportedFrames.load() == end )
+    if( exportedFrames.load() == end - start )
     {
         m_exportAbortPressed = false;
     }
@@ -3193,6 +3373,7 @@ void MainWindow::startExportCdng(QString fileName)
     // Show dialog if error occurred
     else if( exportError.load() )
     {
+        m_exportBatchFailed = true;
         // Pause time
         m_pStatusDialog->togglePauseResume( 0 );
 
@@ -3233,14 +3414,45 @@ void MainWindow::startExportCdng(QString fileName)
         return;
     }
 
-    if( m_pStatusDialog->isPaused() )
+    if( !m_exportAbortPressed && m_pStatusDialog->isPaused() ) return;
+
+    if( !m_exportAbortPressed && !exportError.load() && exportedFrames.load() == end - start )
     {
-        return;
+        const bool folderExisted = QFileInfo( pathName ).exists();
+        if( !canCreateExportDirectory( pathName ) ) return fail( tr( "Cannot create the export folder %1." ).arg( pathName ) );
+
+        QStringList sources;
+        QStringList destinations;
+        for( uint32_t frame = start; frame < end; ++frame )
+        {
+            const QString name = prefix + "_" + QString::number( getMlvFrameNumber( m_pMlvObject, frame ) ).rightJustified( 6, '0' ) + ".dng";
+            const QString source = QDir( m_cdngStagingPath ).filePath( name );
+            const QString destination = QDir( pathName ).filePath( name );
+            if( !canReplaceExportFile( destination ) ) return fail( tr( "Cannot safely replace %1." ).arg( destination ) );
+            sources.append( source );
+            destinations.append( destination );
+        }
+        if( doesMlvHaveAudio( m_pMlvObject ) && m_audioExportEnabled )
+        {
+            const QString name = prefix + ".wav";
+            const QString source = QDir( m_cdngStagingPath ).filePath( name );
+            const QString destination = QDir( pathName ).filePath( name );
+            if( !canReplaceExportFile( destination ) ) return fail( tr( "Cannot safely replace %1." ).arg( destination ) );
+            sources.append( source );
+            destinations.append( destination );
+        }
+        if( !QDir().mkpath( pathName ) || !publishExportBatch( sources, destinations, m_cdngStagingPath ) )
+        {
+            if( !folderExisted ) QDir().rmdir( pathName );
+            return fail( tr( "Could not commit the CinemaDNG export." ) );
+        }
+        discardStage();
     }
 
     //Enable GUI drawing
     m_dontDraw = false;
 
+    discardStage();
     free( m_pExportedFramesArray );
     m_pExportedFramesArray = NULL;
 
@@ -3266,73 +3478,62 @@ void MainWindow::startExportMlv(QString fileName)
         totalFrames += m_exportQueue.at(i)->cutOut() - m_exportQueue.at(i)->cutIn() + 1;
     }
 
-    //Create folders and build name schemes
-    QString pathName = QFileInfo( fileName ).path();
-    fileName = QFileInfo( fileName ).fileName();
-    //fileName = fileName.left( fileName.indexOf( '.' ) );
-    pathName = pathName.append( "/%1" ).arg( fileName );
+    const uint32_t cutIn = m_exportQueue.first()->cutIn();
+    const uint32_t cutOut = m_exportQueue.first()->cutOut();
+    const QString unsafeTarget = tr( "Cannot safely replace %1. Choose a different export file." ).arg( fileName );
+    auto writeMlv = [&]() -> QString {
+        if( !canReplaceExportFile( fileName ) ) return unsafeTarget;
+        if( !cutIn || cutOut < cutIn || cutOut > getMlvFrames( m_pMlvObject ) ) return tr( "Invalid export range." );
 
-    /* open .MLV file for writing */
-#ifdef Q_OS_UNIX
-    FILE* mlvOut = fopen(pathName.toUtf8().data(), "wb");
-#else
-    FILE* mlvOut = fopen(pathName.toLatin1().data(), "wb");
-#endif
-    if (!mlvOut)
-    {
-        return;
-    }
+        QSaveFile output( fileName );
+        FILE *mlvOut = openExportStream( output );
+        if( !mlvOut ) return tr( "Cannot open %1 for export: %2" ).arg( fileName, output.errorString() );
 
-    //Allocate buffer for averaging
-    uint64_t * averagedImage = NULL;
-    if( m_codecOption == CODEC_MLV_AVERAGED ) averagedImage = (uint64_t *)calloc( m_pMlvObject->RAWI.xRes * m_pMlvObject->RAWI.yRes * sizeof( uint64_t ), 1 );
-    //Check if MLV has audio and it is requested to be exported
-    int exportAudio = (doesMlvHaveAudio( m_pMlvObject ) && m_audioExportEnabled);
-    //Error message string passed from backend
-    char errorMessage[256] = { 0 };
-    //Save MLV block headers
-#ifdef Q_OS_UNIX
-    int ret = saveMlvHeaders( m_pMlvObject, mlvOut, exportAudio, m_codecOption, m_exportQueue.first()->cutIn(), m_exportQueue.first()->cutOut(), VERSION.toUtf8().data(), errorMessage );
-#else
-    int ret = saveMlvHeaders( m_pMlvObject, mlvOut, exportAudio, m_codecOption, m_exportQueue.first()->cutIn(), m_exportQueue.first()->cutOut(), VERSION.toLatin1().data(), errorMessage );
-#endif
-    //Output frames loop
-    for( uint32_t frame = m_exportQueue.first()->cutIn() - 1; frame < m_exportQueue.first()->cutOut(); frame++ )
-    {
-        //Save audio and video frames
-        if( ret || saveMlvAVFrame( m_pMlvObject, mlvOut, exportAudio, m_codecOption, m_exportQueue.first()->cutIn(), m_exportQueue.first()->cutOut(), frame , averagedImage, errorMessage) )
+        uint64_t *averagedImage = nullptr;
+        if( m_codecOption == CODEC_MLV_AVERAGED )
         {
-            fclose(mlvOut); mlvOut = NULL;
-            QFile( pathName ).remove();
-
-            ret = QMessageBox::critical( this,
-                                         tr( "%1 – Export file error" ).arg( APPNAME ),
-                                         tr( "%1" ).arg( errorMessage ),
-                                         tr( "Abort current export" ),
-                                         tr( "Abort batch export" ),
-                                         0, 0 );
-            if( ret ) exportAbort();
-            else break;
+            averagedImage = (uint64_t *)calloc( (size_t)m_pMlvObject->RAWI.xRes * m_pMlvObject->RAWI.yRes, sizeof( uint64_t ) );
+            if( !averagedImage )
+            {
+                fclose( mlvOut );
+                return tr( "Cannot allocate the averaging buffer." );
+            }
         }
-        else
+        const int exportAudio = doesMlvHaveAudio( m_pMlvObject ) && m_audioExportEnabled;
+        QByteArray errorMessage( 256 + strlen( m_pMlvObject->path ), '\0' );
+        int result = saveMlvHeaders( m_pMlvObject, mlvOut, exportAudio, m_codecOption, cutIn, cutOut, VERSION.toUtf8().data(), errorMessage.data() );
+        for( uint32_t frame = cutIn - 1; !result && frame < cutOut; ++frame )
         {
-            uint32_t framesToDo = totalFrames - frame + ( m_exportQueue.first()->cutIn() - 1 ) - 1;
+            result = saveMlvAVFrame( m_pMlvObject, mlvOut, exportAudio, m_codecOption, cutIn, cutOut, frame, averagedImage, errorMessage.data() );
+            if( result ) break;
 
-            //Set Status
-            m_pStatusDialog->ui->progressBar->setValue( frame - ( m_exportQueue.first()->cutIn() - 1 ) + 1 );
+            const uint32_t done = frame - (cutIn - 1) + 1;
+            uint32_t framesToDo = totalFrames - done;
+            m_pStatusDialog->ui->progressBar->setValue( done );
             m_pStatusDialog->totalProgressBar( framesToDo );
             m_pStatusDialog->drawTimeFromToDoFrames( framesToDo );
             qApp->processEvents();
+            if( m_exportAbortPressed && confirmAbort() ) break;
+            if( m_codecOption == CODEC_MLV_EXTRACT_DF ) break;
         }
+        free( averagedImage );
+        const bool writeError = ferror( mlvOut );
+        const int closeError = fclose( mlvOut );
+        if( result ) return QString::fromUtf8( errorMessage.constData() );
+        if( m_exportAbortPressed ) return QString();
+        if( writeError || closeError ) return tr( "Could not finish writing %1." ).arg( fileName );
+        if( !canReplaceExportFile( fileName ) ) return unsafeTarget;
+        if( !output.commit() ) return tr( "Cannot save %1: %2" ).arg( fileName, output.errorString() );
+        return QString();
+    };
 
-        if( m_codecOption == CODEC_MLV_EXTRACT_DF) break;
-
-        //Abort pressed? -> End the loop
-        if( m_exportAbortPressed && confirmAbort() ) break;
+    const QString error = writeMlv();
+    if( !error.isEmpty() )
+    {
+        m_exportBatchFailed = true;
+        if( QMessageBox::critical( this, tr( "%1 – Export file error" ).arg( APPNAME ), error,
+                                   tr( "Abort current export" ), tr( "Abort batch export" ), 0, 0 ) ) exportAbort();
     }
-    //Clean up
-    if( averagedImage ) free( averagedImage );
-    if( mlvOut ) fclose(mlvOut);
     //Enable GUI drawing
     m_dontDraw = false;
     //Emit Ready-Signal
@@ -3344,6 +3545,22 @@ void MainWindow::startExportMlv(QString fileName)
 void MainWindow::startExportAVFoundation(QString fileName)
 {
     mlv_clear_last_error();
+    if( !canReplaceExportFile( fileName ) )
+    {
+        QMessageBox::critical( this, APPNAME, tr( "Cannot safely replace %1. Choose a different export file." ).arg( fileName ) );
+        exportAbort();
+        emit exportReady();
+        return;
+    }
+    QTemporaryDir workspace( QFileInfo( fileName ).absolutePath() + "/.MLVApp-export-XXXXXX" );
+    if( !workspace.isValid() )
+    {
+        QMessageBox::critical( this, APPNAME, tr( "Cannot create a private export workspace." ) );
+        exportAbort();
+        emit exportReady();
+        return;
+    }
+    QString stagedVideo = workspace.filePath( "video.mov" );
     //Disable GUI drawing
     m_dontDraw = true;
 
@@ -3418,11 +3635,6 @@ void MainWindow::startExportAVFoundation(QString fileName)
         totalFrames += m_exportQueue.at(i)->cutOut() - m_exportQueue.at(i)->cutIn() + 1;
     }
 
-    //If file exists, delete it!
-    QFile *file = new QFile( fileName );
-    if( file->exists() ) file->remove();
-    delete file;
-
     //Codec?
     int avfCodec;
     if( m_codecProfile == CODEC_PRORES422ST ) avfCodec = AVF_CODEC_PRORES_422;
@@ -3496,7 +3708,7 @@ void MainWindow::startExportAVFoundation(QString fileName)
                                            AVF_COLOURSPACE_SRGB,
                                            getFramerate() );
 
-    beginWritingVideoFile(encoder, fileName.toUtf8().data());
+    beginWritingVideoFile(encoder, stagedVideo.toUtf8().data());
 
     //Build buffer
     uint32_t frameSize = getMlvWidth( m_pMlvObject ) * getMlvHeight( m_pMlvObject ) * 3;
@@ -3614,16 +3826,13 @@ void MainWindow::startExportAVFoundation(QString fileName)
     else free( imgBufferScaled );
     free( imgBuffer );
     endWritingVideoFile(encoder);
-    freeAVEncoder(encoder);
+    bool completed = freeAVEncoder(encoder);
 
     //Audio
-    if( m_audioExportEnabled && doesMlvHaveAudio( m_pMlvObject ) && !m_exportAbortPressed )
+    if( completed && m_audioExportEnabled && doesMlvHaveAudio( m_pMlvObject ) && !m_exportAbortPressed )
     {
-        QString wavFileName = QString( "%1.wav" ).arg( fileName.left( fileName.lastIndexOf( "." ) ) );
-        writeMlvAudioToWaveCut( m_pMlvObject, wavFileName.toUtf8().data(), m_exportQueue.first()->cutIn(), m_exportQueue.first()->cutOut() );
-
-        QString tempFileName = QString( "%1_temp.mov" ).arg( fileName.left( fileName.lastIndexOf( "." ) ) );
-        QFile( fileName ).rename( tempFileName );
+        const QString wavFileName = workspace.filePath( "audio.wav" );
+        const QString mergedVideo = workspace.filePath( "merged.mov" );
 
         //FFMpeg export
         QString ffmpegAudioCommand = QCoreApplication::applicationDirPath() + QString( "/ffmpeg" );
@@ -3635,37 +3844,39 @@ void MainWindow::startExportAVFoundation(QString fileName)
 
         ffmpegAudioCommandArguments << QString( "-y" )
                                     << QString( "-i" )
-                                    << QString( "%1" ).arg( tempFileName )
+                                    << stagedVideo
                                     << QString( "-i" )
-                                    << QString( "%1" ).arg( wavFileName )
+                                    << wavFileName
                                     << QString( "-map" )
                                     << QString( "0:0" )
                                     << QString( "-map" )
                                     << QString( "1:0" )
                                     << QString( "-c" )
                                     << QString( "copy" )
-                                    << QString( "%1" ).arg( fileName );
+                                    << mergedVideo;
 
-        QProcess *ffmpegProc = new QProcess( this );
-        int i = 0;
-        //Try 3x with delay. AVFoundation lib maybe isn't ready yet.
-        while( ffmpegProc->execute( ffmpegAudioCommand, ffmpegAudioCommandArguments ) != 0 && i < 3 )
+        completed = false;
+        if( writeExportAudio( m_pMlvObject, wavFileName, m_exportQueue.first() ) )
         {
-            i++;
-            QThread::msleep( 500 );
-            //Abort pressed? -> End the loop
-            if( m_exportAbortPressed ) break;
+            for( int attempt = 0; attempt < 3 && !m_exportAbortPressed; ++attempt )
+            {
+                if( attempt ) QThread::msleep( 500 );
+                if( QProcess::execute( ffmpegAudioCommand, ffmpegAudioCommandArguments ) == 0 )
+                {
+                    stagedVideo = mergedVideo;
+                    completed = true;
+                    break;
+                }
+            }
         }
-        delete ffmpegProc;
-        if( i < 3 && !m_exportAbortPressed )
-        {
-            QFile( tempFileName ).open( QIODevice::WriteOnly ); //AVFoundation seems to block the file - so we make it a 0Byte file -> free disk memory
-            QFile( tempFileName ).close();
-            QFile( tempFileName ).remove();
-            QFile( wavFileName ).remove();
-        }
-        else QMessageBox::critical( this, APPNAME, tr( "Merging audio to AVFoundation video for %1 failed." ).arg( fileName ) );
     }
+    if( !m_exportAbortPressed && (!completed || !QFileInfo( stagedVideo ).size() || !canReplaceExportFile( fileName )
+        || ::rename( QFile::encodeName( stagedVideo ).constData(), QFile::encodeName( fileName ).constData() ) != 0) )
+    {
+        m_exportBatchFailed = true;
+        QMessageBox::critical( this, APPNAME, tr( "Could not save %1." ).arg( fileName ) );
+    }
+    workspace.remove();
 
     //If we don't like amaze we switch it off again
     if( !ui->actionAlwaysUseAMaZE->isChecked() ) { setMlvDontAlwaysUseAmaze( m_pMlvObject ); }
@@ -3713,13 +3924,7 @@ int MainWindow::askToSaveCurrentSession( void )
     {
     //Save
     case QMessageBox::Save:
-        on_actionSaveSession_triggered();
-        //Saving was aborted -> abort quit
-        if( m_sessionFileName.size() == 0 )
-        {
-            return 1;
-        }
-        break;
+        return !on_actionSaveSession_triggered();
     //Don't save
     case QMessageBox::Discard:
         break;
@@ -3735,16 +3940,41 @@ int MainWindow::askToSaveCurrentSession( void )
 }
 
 //Open a session file
-void MainWindow::openSession(QString fileNameSession)
+bool MainWindow::openSession(QString fileNameSession)
 {
-    bool abort = false;
     bool skipAll = false;
-    QXmlStreamReader Rxml;
     QFile file(fileNameSession);
     if( !file.open(QIODevice::ReadOnly | QFile::Text) )
     {
-        return;
+        QMessageBox::critical( this, tr( "Open Session" ), file.errorString() );
+        return false;
     }
+    const QByteArray contents = file.readAll();
+    QXmlStreamReader validation( contents );
+    bool valid = validation.readNextStartElement() && validation.name() == QString( "mlv_files" );
+    const int version = validation.attributes().value( "version" ).toInt();
+    while( valid && validation.readNextStartElement() )
+    {
+        if( validation.name() != QString( "clip" ) )
+        {
+            validation.skipCurrentElement();
+            continue;
+        }
+        valid = !validation.attributes().value( "file" ).toString().trimmed().isEmpty();
+        ReceiptSettings receipt;
+        readXmlElementsFromFile( &validation, &receipt, version );
+        QVector<QPointF> lines[4];
+        if( !receipt.gradationCurve().isEmpty() && !parseGradationCurves( receipt.gradationCurve(), lines ) ) valid = false;
+        for( const QString &curve : { receipt.hueVsHue(), receipt.hueVsSaturation(), receipt.hueVsLuminance(), receipt.lumaVsSaturation() } )
+            if( !curve.isEmpty() && !parseCurvePoints( curve.section( '?', 0, 0 ), lines[0] ) ) valid = false;
+    }
+    while( valid && !validation.atEnd() ) validation.readNext();
+    if( !valid || validation.hasError() || file.error() != QFile::NoError )
+    {
+        QMessageBox::critical( this, tr( "Open Session" ), tr( "Invalid session file: %1" ).arg( fileNameSession ) );
+        return false;
+    }
+    QXmlStreamReader Rxml( contents );
 
     //Version of settings (values may be interpreted differently)
     int versionMasxml = 0;
@@ -3753,7 +3983,6 @@ void MainWindow::openSession(QString fileNameSession)
     deleteSession();
 
     //Parse
-    Rxml.setDevice(&file);
     while( !Rxml.atEnd() )
     {
         Rxml.readNext();
@@ -3764,22 +3993,21 @@ void MainWindow::openSession(QString fileNameSession)
             if( Rxml.attributes().size() != 0 )
             {
                 //qDebug() << "masxmlVersion" << Rxml.attributes().at(0).value().toInt();
-                versionMasxml = Rxml.attributes().at(0).value().toInt();
+                versionMasxml = Rxml.attributes().value( "version" ).toInt();
             }
             //qDebug() << "StartElem";
-            while( !Rxml.atEnd() && !Rxml.isEndElement() && !abort )
+            while( Rxml.readNextStartElement() )
             {
-                Rxml.readNext();
                 if( Rxml.isStartElement() && Rxml.name() == QString( "clip" ) )
                 {
                     //qDebug() << "Clip!" << Rxml.attributes().at(0).name() << Rxml.attributes().at(0).value();
-                    QString fileName = Rxml.attributes().at(0).value().toString();
+                    QString fileName = Rxml.attributes().value( "file" ).toString();
                     //If file is not there, search at alternative relative path for file
                     if( !QFile( fileName ).exists() )
                     {
-                        if( Rxml.attributes().size() > 1 )
+                        if( !Rxml.attributes().value( "relative" ).isEmpty() )
                         {
-                            QString relativeName = Rxml.attributes().at(1).value().toString();
+                            QString relativeName = Rxml.attributes().value( "relative" ).toString();
                             fileName = QDir( QFileInfo( fileNameSession ).path() ).filePath( relativeName );
                         }
                     }
@@ -3837,8 +4065,12 @@ void MainWindow::openSession(QString fileNameSession)
                         //Add file to Sessionlist
                         addFileToSession( fileName );
                         //Open the file
-                        if( ui->actionFastOpen->isChecked() ) openMlvForPreview( fileName );
-                        else openMlv( fileName );
+                        if( ui->actionFastOpen->isChecked() ? openMlvForPreview( fileName ) : openMlv( fileName ) )
+                        {
+                            m_pModel->removeRow( SESSION_CLIP_COUNT - 1, QModelIndex() );
+                            Rxml.skipCurrentElement();
+                            continue;
+                        }
                         SESSION_LAST_CLIP->setFileName( fileName );
                         SESSION_LAST_CLIP->setMark( mark );
 
@@ -3857,26 +4089,9 @@ void MainWindow::openSession(QString fileNameSession)
                         setMarkColor( SESSION_CLIP_COUNT - 1, mark );
                         m_pModel->setActiveRow( SESSION_CLIP_COUNT - 1 );
                     }
-                    else
-                    {
-                        //If file does not exist we just parse uninteresting data in the right way
-                        while( !Rxml.atEnd() && !Rxml.isEndElement() )
-                        {
-                            Rxml.readNext();
-                            if( Rxml.isStartElement() ) //future features
-                            {
-                                Rxml.readElementText();
-                                Rxml.readNext();
-                            }
-                        }
-                    }
-                    Rxml.readNext();
+                    else Rxml.skipCurrentElement();
                 }
-                else if( Rxml.isEndElement() )
-                {
-                    //qDebug() << "EndElement! (clip)";
-                    Rxml.readNext();
-                }
+                else Rxml.skipCurrentElement();
             }
         }
     }
@@ -3890,27 +4105,56 @@ void MainWindow::openSession(QString fileNameSession)
     {
         QMessageBox::critical( this, tr( "Open Session" ), tr( "Error: Failed to parse file! %1" )
                                .arg( Rxml.errorString() ) );
-        return;
+        return false;
     }
     else if (file.error() != QFile::NoError)
     {
         QMessageBox::critical( this, tr( "Open Session" ), tr( "Error: Cannot read file! %1" ).arg( file.errorString() ) );
-        return;
+        return false;
     }
 
+    m_sessionFileName = fileNameSession;
+    m_lastSessionFileName = fileNameSession;
     m_pRecentFilesMenu->addRecentFile( QDir::toNativeSeparators( fileNameSession ) );
+    return true;
+}
+
+static bool completeSavePath( QWidget *parent, QString &path, const QString &suffix )
+{
+    if( path.isEmpty() ) return false;
+    if( !path.endsWith( suffix, Qt::CaseInsensitive ) ) path += suffix;
+    if( QFileInfo( path ).isSymLink() ) return false;
+    return !QFileInfo::exists( path ) || QMessageBox::question( parent, APPNAME,
+        MainWindow::tr( "Replace %1?" ).arg( path ), QMessageBox::Yes | QMessageBox::No, QMessageBox::No ) == QMessageBox::Yes;
+}
+
+static bool commitXml( QSaveFile &file, const QXmlStreamWriter &writer, const QByteArray &contents )
+{
+    return !writer.hasError() && file.write( contents ) == contents.size() &&
+           file.flush() && file.size() == contents.size() && file.commit();
 }
 
 //Save Session
-void MainWindow::saveSession(QString fileName)
+bool MainWindow::saveSession(QString fileName)
 {
+    if( QFileInfo( fileName ).isSymLink() )
+    {
+        QMessageBox::critical( this, APPNAME, tr( "Cannot save through a symbolic link: %1" ).arg( fileName ) );
+        return false;
+    }
+    QSaveFile file(fileName);
+    file.setDirectWriteFallback( false );
+    auto saveFailed = [&]() {
+        QMessageBox::critical( this, APPNAME, tr( "Could not save session: %1\n%2" ).arg( fileName, file.errorString() ) );
+        return false;
+    };
+    if( !file.open(QIODevice::WriteOnly | QIODevice::Unbuffered) ) return saveFailed();
+
     //Save slider receipt
     setReceipt( ACTIVE_RECEIPT );
 
-    QFile file(fileName);
-    file.open(QIODevice::WriteOnly);
-
-    QXmlStreamWriter xmlWriter(&file);
+    QByteArray contents;
+    QXmlStreamWriter xmlWriter(&contents);
     xmlWriter.setAutoFormatting(true);
     xmlWriter.writeStartDocument();
 
@@ -3930,9 +4174,11 @@ void MainWindow::saveSession(QString fileName)
 
     xmlWriter.writeEndDocument();
 
-    file.close();
-
+    if( !commitXml( file, xmlWriter, contents ) ) return saveFailed();
+    m_sessionFileName = fileName;
+    m_lastSessionFileName = fileName;
     m_pRecentFilesMenu->addRecentFile( QDir::toNativeSeparators( fileName ) );
+    return true;
 }
 
 //Reset this receipt with settings from the default receipt
@@ -3966,7 +4212,7 @@ void MainWindow::resetReceiptWithDefault( ReceiptSettings *receipt )
             if( Rxml.attributes().size() != 0 )
             {
                 //qDebug() << "masxmlVersion" << Rxml.attributes().at(0).value().toInt();
-                versionReceipt = Rxml.attributes().at(0).value().toInt();
+                versionReceipt = Rxml.attributes().value( "version" ).toInt();
             }
             readXmlElementsFromFile( &Rxml, receipt, versionReceipt );
         }
@@ -4020,7 +4266,7 @@ void MainWindow::on_actionImportReceipt_triggered()
             if( Rxml.attributes().size() != 0 )
             {
                 //qDebug() << "masxmlVersion" << Rxml.attributes().at(0).value().toInt();
-                versionReceipt = Rxml.attributes().at(0).value().toInt();
+                versionReceipt = Rxml.attributes().value( "version" ).toInt();
             }
             readXmlElementsFromFile( &Rxml, m_pReceiptClipboard, versionReceipt );
         }
@@ -4053,18 +4299,13 @@ void MainWindow::on_actionExportReceipt_triggered()
                                            tr("MLV App Receipt Xml files (*.marxml)"));
 
     //Abort selected
-    if( fileName.size() == 0 ) return;
-    if( !fileName.endsWith( ".marxml", Qt::CaseInsensitive ) ) fileName.append( ".marxml" );
-    m_lastReceiptFileName = fileName;
+    if( !completeSavePath( this, fileName, ".marxml" ) ) return;
 
     //Save slider receipt
     setReceipt( ACTIVE_RECEIPT );
 
-    QFile file(fileName);
-    file.open(QIODevice::WriteOnly);
-
-    //Open a XML writer
-    QXmlStreamWriter xmlWriter(&file);
+    QByteArray contents;
+    QXmlStreamWriter xmlWriter(&contents);
     xmlWriter.setAutoFormatting(true);
     xmlWriter.writeStartDocument();
 
@@ -4077,7 +4318,15 @@ void MainWindow::on_actionExportReceipt_triggered()
     xmlWriter.writeEndElement();
     xmlWriter.writeEndDocument();
 
-    file.close();
+    QSaveFile file( fileName );
+    file.setDirectWriteFallback( false );
+    if( QFileInfo( fileName ).isSymLink() || !file.open( QIODevice::WriteOnly | QIODevice::Unbuffered ) ||
+        !commitXml( file, xmlWriter, contents ) )
+    {
+        QMessageBox::critical( this, APPNAME, tr( "Could not save receipt: %1" ).arg( fileName ) );
+        return;
+    }
+    m_lastReceiptFileName = fileName;
 }
 
 //Read all receipt elements from xml
@@ -4094,9 +4343,14 @@ void MainWindow::readXmlElementsFromFile(QXmlStreamReader *Rxml, ReceiptSettings
     receipt->setDualIsoBlackDelta( -1 );
 
     //Read tags
+    Rxml->readNext();
     while( !Rxml->atEnd() && !Rxml->isEndElement() )
     {
-        Rxml->readNext();
+        if( !Rxml->isStartElement() )
+        {
+            Rxml->readNext();
+            continue;
+        }
 
         if( Rxml->isStartElement() && Rxml->name() == QString( "exposure" ) )
         {
@@ -4657,7 +4911,7 @@ void MainWindow::readXmlElementsFromFile(QXmlStreamReader *Rxml, ReceiptSettings
         }
         else if( Rxml->isStartElement() ) //future features
         {
-            Rxml->readElementText();
+            Rxml->skipCurrentElement();
             Rxml->readNext();
         }
     }
@@ -5496,7 +5750,7 @@ void MainWindow::replaceReceipt(ReceiptSettings *receiptTarget, ReceiptSettings 
 //Show the file in
 int MainWindow::showFileInEditor(int row)
 {
-    if( SESSION_CLIP_COUNT <= 0 ) return 1;
+    if( row < 0 || row >= SESSION_CLIP_COUNT ) return 1;
 
     //Stop Playback
     ui->actionPlay->setChecked( false );
@@ -5510,11 +5764,13 @@ int MainWindow::showFileInEditor(int row)
     {
         //If one file is selected, reselect the last one, else do nothing (export)
         //And if there is another file we can switch to...
-        if( selectedClipsList().size() <= 1
-         && SESSION_CLIP_COUNT > 1)
+        if( oldActive >= 0 && oldActive < SESSION_CLIP_COUNT && oldActive != row )
         {
-            m_pSelectionModel->setCurrentIndex( m_pProxyModel->mapFromSource( m_pModel->index( oldActive, 0, QModelIndex() ) ), QItemSelectionModel::ClearAndSelect );
-            if( !GET_CLIP( oldActive )->getReceipt()->wasNeverLoaded() ) showFileInEditor( oldActive );
+            SET_ACTIVE_CLIP_IDX( oldActive );
+            if( selectedClipsList().size() <= 1 )
+            {
+                m_pSelectionModel->setCurrentIndex( m_pProxyModel->mapFromSource( m_pModel->index( oldActive, 0, QModelIndex() ) ), QItemSelectionModel::ClearAndSelect );
+            }
         }
         return 1;
     }
@@ -7186,9 +7442,77 @@ void MainWindow::on_actionGoto_First_Frame_triggered()
     }
 }
 
+bool MainWindow::queueBatchExports( const QString &folderName, const QString &fileEnding, const QModelIndexList &selectedClips )
+{
+    struct Candidate { int row; QString path; bool conflict; };
+    QVector<Candidate> candidates;
+    QStringList conflicts;
+    QSet<QString> destinations;
+    const QDir folder( folderName );
+    const bool sequence = isExportSequence();
+    const bool dated = fileEnding == ".dng" && m_codecOption != CODEC_CNDG_DEFAULT;
+    const QStringList existing = dated ? folder.entryList( QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot ) : QStringList();
+    for( const QModelIndex &index : selectedClips )
+    {
+        if( ui->tableViewSession->isRowHidden( index.row() ) ) continue;
+        const int row = m_pProxyModel->mapToSource( index ).row();
+        if( row < 0 ) return false;
+        const QString stem = QFileInfo( GET_CLIP( row )->getName() ).completeBaseName();
+        const QString path = folder.filePath( stem + fileEnding );
+        const QString target = sequence ? folder.filePath( stem ) : path;
+        const QString key = target.toCaseFolded();
+        if( stem.isEmpty() || stem == "." || stem == ".." || destinations.contains( key ) )
+        {
+            QMessageBox::critical( this, APPNAME, tr( "Please choose distinct export names for %1." ).arg( target ) );
+            return false;
+        }
+        destinations.insert( key );
+        bool conflict = false;
+        if( dated )
+        {
+            for( const QString &entry : existing )
+            {
+                if( !entry.startsWith( stem + "_1_", Qt::CaseInsensitive ) || !entry.endsWith( "_0001_C0000", Qt::CaseInsensitive ) ) continue;
+                conflicts.append( folder.filePath( entry ) + "/…" );
+                conflict = true;
+            }
+        }
+        else if( QFileInfo::exists( target ) || QFileInfo( target ).isSymLink() )
+        {
+            conflicts.append( sequence ? target + "/…" : target );
+            conflict = true;
+        }
+        candidates.append( Candidate{ row, path, conflict } );
+    }
+    bool skip = false;
+    if( !conflicts.isEmpty() )
+    {
+        OverwriteListDialog dialog( this );
+        dialog.ui->listWidget->addItems( conflicts );
+        const int choice = dialog.exec();
+        if( !choice ) return false;
+        skip = choice != 1;
+    }
+    m_lastExportPath = folderName;
+    for( const Candidate &candidate : candidates )
+    {
+        if( skip && candidate.conflict ) continue;
+        const int count = m_exportQueue.size();
+        addClipToExportQueue( candidate.row, candidate.path );
+        if( count == m_exportQueue.size() ) m_exportBatchFailed = true;
+    }
+    if( m_exportQueue.isEmpty() )
+    {
+        QMessageBox::information( this, APPNAME, tr( "Skipped all files." ) );
+        return false;
+    }
+    return true;
+}
+
 //Export clip
 void MainWindow::on_actionExport_triggered()
 {
+    m_exportBatchFailed = false;
     //Stop playback if active
     ui->actionPlay->setChecked( false );
 
@@ -7234,7 +7558,19 @@ void MainWindow::on_actionExport_triggered()
         fileType = tr("TIFF (*.tif)");
         fileEnding = ".tif";
     }
-    else if( m_codecProfile == CODEC_JPG2K )
+    else if( m_codecProfile == CODEC_PNG )
+    {
+        saveFileName.append( ".png" );
+        fileType = tr("PNG (*.png)");
+        fileEnding = ".png";
+    }
+    else if( m_codecProfile == CODEC_VP9 )
+    {
+        saveFileName.append( ".webm" );
+        fileType = tr("WebM (*.webm)");
+        fileEnding = ".webm";
+    }
+    else if( m_codecProfile == CODEC_JPG2K && m_codecOption == CODEC_JPG2K_SEQ )
     {
         saveFileName.append( ".jp2" );
         fileType = tr("JPEG2000 (*.jp2)");
@@ -7288,8 +7624,13 @@ void MainWindow::on_actionExport_triggered()
                                                         fileType );
 
         //Exit if not an MOV/AVI file or aborted
-        if( fileName == QString( "" )
-                && !fileName.endsWith( fileEnding, Qt::CaseInsensitive ) ) return;
+        if( fileName.isEmpty() ) return;
+        if( !fileName.endsWith( fileEnding, Qt::CaseInsensitive ) )
+        {
+            fileName += fileEnding;
+            if( QFileInfo::exists( fileName ) && QMessageBox::question( this, APPNAME,
+                tr( "Replace %1?" ).arg( fileName ), QMessageBox::Yes | QMessageBox::No, QMessageBox::No ) != QMessageBox::Yes ) return;
+        }
 
         //Save last path for next time
         m_lastExportPath = QFileInfo( fileName ).absolutePath();
@@ -7308,94 +7649,9 @@ void MainWindow::on_actionExport_triggered()
 
         if( folderName.length() == 0 ) return;
 
-        QStringList overwriteList;
-        QModelIndexList selectedClips = selectedClipsList();
-
-        for( int i = 0; i < selectedClips.size(); i++ )
-        {
-            //Do nothing for hidden clips
-            if( ui->tableViewSession->isRowHidden( selectedClips.at( i ).row() ) ) continue;
-
-            int row = m_pProxyModel->mapToSource( selectedClips.at( i ) ).row();
-            //Sequences
-            if( isExportSequence() )
-            {
-                QString fileName = GET_CLIP( row )->getName().replace( ".mlv", "", Qt::CaseInsensitive );
-                fileName.prepend( "/" );
-                fileName.prepend( folderName );
-
-                if( QDir( fileName ).exists() ) overwriteList.append( fileName.append( "/…" ) );
-            }
-            //Clips
-            else
-            {
-                QString fileName = GET_CLIP( row )->getName().replace( ".mlv", fileEnding, Qt::CaseInsensitive );
-                fileName.prepend( "/" );
-                fileName.prepend( folderName );
-
-                if( QFileInfo( fileName ).exists() ) overwriteList.append( fileName );
-            }
-        }
-        bool skip = false;
-        if( !overwriteList.empty() )
-        {
-            //qDebug() << "Files will be overwritten:" << overwriteList;
-            OverwriteListDialog *listDialog = new OverwriteListDialog( this );
-            listDialog->ui->listWidget->addItems( overwriteList );
-            int ret = listDialog->exec();
-            if( 0 == ret ) //Abort
-            {
-                delete listDialog;
-                return;
-            }
-            else if( 1 == ret ) //Overwrite
-            {
-            }
-            else //Skip
-            {
-                skip = true;
-            }
-            delete listDialog;
-        }
-
-        //Save last path for next time
-        m_lastExportPath = folderName;
-
-        //for all selected
-        for( int i = 0; i < selectedClips.size(); i++ )
-        {
-            bool skipFile = false;
-
-            //Do nothing for hidden clips
-            if( ui->tableViewSession->isRowHidden( selectedClips.at( i ).row() ) ) continue;
-
-            int row = m_pProxyModel->mapToSource( selectedClips.at( i ) ).row();
-
-            //Create Path+Name
-            QString fileName = GET_CLIP( row )->getName().replace( ".mlv", fileEnding, Qt::CaseInsensitive );
-            fileName.prepend( "/" );
-            fileName.prepend( folderName );
-
-            //Skip if wanted
-            foreach( QString fileOverwriteName, overwriteList )
-            {
-                //qDebug() << skip << fileOverwriteName << fileName;
-                if( skip == true && fileOverwriteName == fileName )
-                {
-                    skipFile = true;
-                    continue;
-                }
-            }
-
-            //Get receipt into queue
-            if( !skipFile ) addClipToExportQueue( row, fileName );
-        }
-        if( m_exportQueue.isEmpty() )
-        {
-            QMessageBox::information( this, APPNAME, tr( "Skipped all files." ) );
-            return;
-        }
+        if( !queueBatchExports( folderName, fileEnding, selectedClipsList() ) ) return;
     }
+    if( m_exportQueue.isEmpty() ) return;
     //Block GUI
     setEnabled( false );
     m_pStatusDialog->setEnabled( true );
@@ -7941,27 +8197,25 @@ void MainWindow::on_actionOpenSession_triggered()
     if( SESSION_CLIP_COUNT && askToSaveCurrentSession() ) return;
 
     m_inOpeningProcess = true;
-    openSession( fileName );
+    if( !openSession( fileName ) ) { m_inOpeningProcess = false; return; }
     //Show last imported file
     showFileInEditor( SESSION_CLIP_COUNT - 1 );
-    m_sessionFileName = fileName;
-    m_lastSessionFileName = fileName;
     m_inOpeningProcess = false;
     selectDebayerAlgorithm();
 }
 
 //Save Session (just save)
-void MainWindow::on_actionSaveSession_triggered()
+bool MainWindow::on_actionSaveSession_triggered()
 {
     //Stop playback if active
     ui->actionPlay->setChecked( false );
 
-    if( m_sessionFileName.size() == 0 ) on_actionSaveAsSession_triggered();
-    else saveSession( m_sessionFileName );
+    if( m_sessionFileName.isEmpty() ) return on_actionSaveAsSession_triggered();
+    return saveSession( m_sessionFileName );
 }
 
 //Save Session with filename selection
-void MainWindow::on_actionSaveAsSession_triggered()
+bool MainWindow::on_actionSaveAsSession_triggered()
 {
     //Stop playback if active
     ui->actionPlay->setChecked( false );
@@ -7972,15 +8226,8 @@ void MainWindow::on_actionSaveAsSession_triggered()
                                            tr("MLV App Session Xml files (*.masxml)"));
 
     //Abort selected
-    if( fileName.size() == 0 ) return;
-
-    //Add ending, if it got lost using some OS...
-    if( !fileName.endsWith( ".masxml" ) ) fileName.append( ".masxml" );
-
-    m_sessionFileName = fileName;
-    m_lastSessionFileName = fileName;
-
-    saveSession( fileName );
+    if( !completeSavePath( this, fileName, ".masxml" ) ) return false;
+    return saveSession( fileName );
 }
 
 //Jump to next clip
@@ -8181,6 +8428,17 @@ void MainWindow::on_tableViewSession_customContextMenuRequested(const QPoint &po
 //Delete selected files from session
 void MainWindow::deleteFileFromSession( void )
 {
+    if( !m_pModel->activeClip() || m_inClipDeleteProcess ) return;
+    QVector<int> rows;
+    for( const QModelIndex &index : selectedClipsList() )
+    {
+        if( ui->tableViewSession->isRowHidden( index.row() ) ) continue;
+        const QModelIndex source = m_pProxyModel->mapToSource( index );
+        if( source.isValid() ) rows.append( source.row() );
+    }
+    if( rows.isEmpty() ) return;
+    std::sort( rows.begin(), rows.end(), std::greater<int>() );
+
     //Save slider receipt
     setReceipt( ACTIVE_RECEIPT );
 
@@ -8189,12 +8447,12 @@ void MainWindow::deleteFileFromSession( void )
     msg.setIcon( QMessageBox::Question );
     msg.setWindowTitle( tr( "%1 – Remove clip" ).arg( APPNAME ) );
     msg.setText( tr( "Remove clip from session, or delete clip from disk?" ) );
-    msg.addButton(tr("Remove"), QMessageBox::ApplyRole);
+    QPushButton *removeButton = msg.addButton(tr("Remove"), QMessageBox::ApplyRole);
     QPushButton *deleteButton = msg.addButton(tr("Delete from Disk"), QMessageBox::ActionRole);
     QPushButton *abortButton = msg.addButton(tr("Abort"), QMessageBox::RejectRole);
     msg.setDefaultButton( abortButton );
     msg.exec();
-    if( msg.clickedButton() == abortButton ) return;
+    if( msg.clickedButton() != removeButton && msg.clickedButton() != deleteButton ) return;
 
     //begin clip delete process
     m_inClipDeleteProcess = true;
@@ -8203,13 +8461,8 @@ void MainWindow::deleteFileFromSession( void )
     int currentRow = m_pProxyModel->mapFromSource( m_pModel->index( SESSION_ACTIVE_CLIP_ROW, 0, QModelIndex() ) ).row();
 
     //If multiple selection is on, we need to erase all selected items
-    QModelIndexList list = selectedClipsList();
-    for( int i = list.size(); i > 0; i-- )
+    for( int row : rows )
     {
-        //Do nothing for hidden clips
-        if( ui->tableViewSession->isRowHidden( list.at(i-1).row() ) ) continue;
-
-        int row = list.at( i - 1 ).data( ROLE_REALINDEX ).toInt();
         //Delete file from disk when wanted
         if( msg.clickedButton() == deleteButton )
         {
@@ -8220,30 +8473,19 @@ void MainWindow::deleteFileFromSession( void )
             freeMlvObject( m_pMlvObject );
             m_pMlvObject = initMlvObject();
 #endif
-            if( MoveToTrash( GET_RECEIPT(row)->fileName() ) ) QMessageBox::critical( this, tr( "%1 – Delete clip from disk" ).arg( APPNAME ), tr( "Delete clip failed!" ) );
-            //MAPP
-            QString mappName = GET_RECEIPT(row)->fileName();
-            mappName.chop( 4 );
-            mappName.append( ".MAPP" );
-            if( QFileInfo( mappName ).exists() )
+            const QStringList members = ClipFiles::members( GET_RECEIPT( row )->fileName() );
+            bool removed = true;
+            for( const QString &member : members )
             {
-                if( MoveToTrash( mappName ) ) QMessageBox::critical( this, tr( "%1 – Delete MAPP file from disk" ).arg( APPNAME ), tr( "Delete MAPP file failed!" ) );
-            }
-            //M00..M99
-            mappName.chop( 1 );
-            for( int nr = 0; nr < 100; nr++ )
-            {
-                mappName.chop( 2 );
-                mappName.append( QString( "%1" ).arg( nr, 2, 10, QChar( '0' ) ) );
-                if( QFileInfo( mappName ).exists() )
+                if( !QFileInfo( member ).isFile() || MoveToTrash( member ) )
                 {
-                    if( MoveToTrash( mappName ) ) QMessageBox::critical( this, tr( "%1 – Delete M%2 file from disk" ).arg( APPNAME ).arg( nr, 2, 10, QChar( '0' ) ), tr( "Delete M%1 file failed!" ).arg( nr, 2, 10, QChar( '0' ) ) );
-                }
-                else
-                {
+                    QMessageBox::critical( this, tr( "Delete clip from disk" ),
+                        tr( "Could not move %1 to the trash. Check the trash for any files already moved." ).arg( member ) );
+                    removed = false;
                     break;
                 }
             }
+            if( !removed && QFileInfo::exists( members.first() ) ) continue;
         }
         int delrow = m_pProxyModel->mapFromSource( m_pModel->index( row, 0, QModelIndex() ) ).row();
         //Remove item from Session List & Remove slider memory
@@ -8307,62 +8549,41 @@ void MainWindow::renameActiveClip( void )
     QString fileName = GET_RECEIPT(row)->fileName();
     QString newFilePath = QFileInfo( fileName ).path() + "/" + newFileName;
 
-    //Unload clip for Windows
-    freeMlvObject( m_pMlvObject );
-    m_pMlvObject = initMlvObject();
-
-    //MLV
-    bool ok = QFile( fileName ).rename( newFilePath );
-    //MAPP
-    QString mappName = fileName;
-    mappName.chop( 4 );
-    mappName.append( ".MAPP" );
-    QString newMappPath = newFilePath;
-    newMappPath.chop( 4 );
-    newMappPath.append( ".MAPP" );
-    if( QFile( mappName ).exists() )
+    if( QFileInfo( newFileName ).fileName() != newFileName || newFileName.contains( '\\' ) ||
+        QFileInfo( fileName ).suffix().compare( QFileInfo( newFileName ).suffix(), Qt::CaseInsensitive ) ) return;
+    const bool active = row == SESSION_ACTIVE_CLIP_ROW;
+    if( active )
     {
-        ok = ok && QFile( mappName ).rename( newMappPath );
+        m_fileLoaded = false;
+        m_dontDraw = true;
+        while( !m_pRenderThread->isIdle() || m_frameStillDrawing ) { qApp->processEvents(); QThread::msleep( 1 ); }
+        m_pAudioPlayback->resetAudioEngine();
+        freeMlvObject( m_pMlvObject );
+        m_pMlvObject = initMlvObject();
     }
-    //M00..M99
-    mappName.chop( 1 );
-    newMappPath.chop( 1 );
-    for( int nr = 0; nr < 100; nr++ )
-    {
-        mappName.chop( 2 );
-        newMappPath.chop( 2 );
-        mappName.append( QString( "%1" ).arg( nr, 2, 10, QChar( '0' ) ) );
-        newMappPath.append( QString( "%1" ).arg( nr, 2, 10, QChar( '0' ) ) );
-        if( QFileInfo( mappName ).exists() )
-        {
-            ok = ok && QFile( mappName ).rename( newMappPath );
-        }
-        else
-        {
-            break;
-        }
-    }
-
-    if( ok )
+    const QString failed = ClipFiles::rename( fileName, newFilePath );
+    if( failed.isEmpty() )
     {
         GET_RECEIPT(row)->setFileName( newFilePath );
         m_pModel->clip( row )->setPathName( newFileName, newFilePath );
+        emit m_pModel->dataChanged( m_pModel->index( row, 0, QModelIndex() ), m_pModel->index( row, 1, QModelIndex() ) );
     }
     else
     {
-        QMessageBox::critical( this, tr( "Renaming clip" ).arg( APPNAME ), tr( "Renaming clip failed!" ) );
+        QMessageBox::critical( this, tr( "Renaming clip" ), tr( "Renaming clip failed. Check these paths:\n%1" ).arg( failed ) );
     }
-
-    //Open the clip again without rendering
-    openMlv( ACTIVE_CLIP->getPath() );
-    m_frameChanged = false;
-    setSliders( ACTIVE_RECEIPT, false );
+    if( active && !openMlv( ACTIVE_CLIP->getPath() ) )
+    {
+        m_frameChanged = false;
+        setSliders( ACTIVE_RECEIPT, false );
+    }
 }
 
 //Shows the file, which is selected via contextmenu
 void MainWindow::rightClickShowFile( void )
 {
-    showFileInEditor( selectedClipsList().first().row() );
+    const QModelIndexList selected = selectedClipsList();
+    if( !selected.isEmpty() ) showFileInEditor( m_pProxyModel->mapToSource( selected.first() ).row() );
 }
 
 //Select all files in SessionList
@@ -8883,43 +9104,41 @@ void MainWindow::on_actionFullscreen_triggered( bool checked )
     m_frameChanged = true;
 }
 
+uint32_t MainWindow::exportFrameCount( ReceiptSettings *receipt ) const
+{
+    if( !receipt->cutIn() || receipt->cutOut() < receipt->cutIn() ) return 0;
+    const uint32_t frames = receipt->cutOut() - receipt->cutIn() + 1;
+    return m_codecProfile == CODEC_TIFF && m_codecOption == CODEC_TIFF_AVG ? qMin( frames, uint32_t( 128 ) ) : frames;
+}
+
 //Handles all export tasks, for batch export
 //Must be called on export start
 //Gets called when one export is ready
 void MainWindow::exportHandler( void )
 {
-    static bool exportRunning = false;
-    static int numberOfJobs = 1;
-    static int jobNumber = 0;
-
-    //Was started?
-    if( exportRunning )
+    if( m_exportRunning )
     {
-        //Cut first job!
-        if( !m_exportQueue.empty() ) //Only to avoid crashes
+        if( m_exportAbortPressed )
         {
-            ReceiptSettings *receipt = m_exportQueue.takeFirst();
-            delete receipt;
+            qDeleteAll( m_exportQueue );
+            m_exportQueue.clear();
         }
+        else if( !m_exportQueue.isEmpty() ) delete m_exportQueue.takeFirst();
     }
     else
     {
         //If not running save number of jobs
-        numberOfJobs = m_exportQueue.size();
-        jobNumber = 0;
+        if( m_exportQueue.isEmpty() ) return;
+        m_exportRunning = true;
+        m_exportJobCount = m_exportQueue.size();
 
         uint32_t totalFrames = 0;
-        for( int i = 0; i < numberOfJobs; i++ )
-        {
-            totalFrames += m_exportQueue.at(i)->cutOut() - m_exportQueue.at(i)->cutIn() + 1;
-        }
-
-        m_pStatusDialog->exportStart( numberOfJobs, totalFrames );
+        for( auto *receipt : m_exportQueue ) totalFrames += exportFrameCount( receipt );
+        m_pStatusDialog->exportStart( m_exportJobCount, totalFrames );
     }
 
     // Resume export connection
-    static QMetaObject::Connection resumeExport;
-    if( resumeExport ) disconnect( resumeExport );
+    disconnect( m_resumeExport );
 
     //Are there jobs?
     if( !m_exportQueue.empty() )
@@ -8935,13 +9154,13 @@ void MainWindow::exportHandler( void )
         m_exportAbortPressed = false;
 
         //Next job!
-        exportRunning = true;
-        jobNumber++;
+        const int jobNumber = m_exportJobCount - m_exportQueue.size() + 1;
 
         //Open file and settings
         if( openMlv( m_exportQueue.first()->fileName() ) )
         {
             //auto skip corrupted file
+            m_exportBatchFailed = true;
             emit exportReady();
             return;
         }
@@ -8963,12 +9182,12 @@ void MainWindow::exportHandler( void )
         m_pStatusDialog->ui->label->setText(
             tr( "Exporting – %1/%2 – %3%4" )
                 .arg( jobNumber )
-                .arg( numberOfJobs )
+                .arg( m_exportJobCount )
                 .arg( QFileInfo( m_exportQueue.first()->fileName() ).fileName() )
                 .arg( codecName )
         );
 
-        m_pStatusDialog->setJobFrames( m_exportQueue.first()->cutOut() - m_exportQueue.first()->cutIn() + 1 );
+        m_pStatusDialog->setJobFrames( exportFrameCount( m_exportQueue.first() ) );
 
         if( m_pExportedFramesArray )
         {
@@ -8984,7 +9203,8 @@ void MainWindow::exportHandler( void )
             m_pStatusDialog->ui->pushButtonPause->show();
 
             // Resume export connection
-            resumeExport = connect(m_pStatusDialog, &StatusDialog::resumePressed, this, [&]() {
+            m_resumeExport = connect(m_pStatusDialog, &StatusDialog::resumePressed, this, [this]() {
+                if( m_exportQueue.isEmpty() || m_exportAbortPressed ) return;
                 startExportCdng( m_exportQueue.first()->exportFileName() );
             });
 
@@ -9018,6 +9238,7 @@ void MainWindow::exportHandler( void )
     //Else if all planned exports are ready
     else
     {
+        const QString elapsedTimeString = m_pStatusDialog->getElapsedTimeString();
         //Hide Status Dialog
         m_pStatusDialog->close();
         qApp->processEvents();
@@ -9029,16 +9250,15 @@ void MainWindow::exportHandler( void )
         //Unblock GUI
         setEnabled( true );
         //Export is ready
-        exportRunning = false;
+        m_exportRunning = false;
 
-        if( !m_exportAbortPressed )
+        if( !m_exportAbortPressed && !m_exportBatchFailed )
         {
             //Start export script when ready
             m_pScripting->executePostExportScript();
 
             if( ui->actionNotificationExportFinished->isChecked() )
             {
-                QString elapsedTimeString = m_pStatusDialog->getElapsedTimeString();
                 QString message;
 
                 if( elapsedTimeString == QString( "00:00:00" ) )
@@ -9959,17 +10179,24 @@ void MainWindow::exportAbortPressed( void )
 {
     m_exportAbortPressed = true;
 
-    if( m_pStatusDialog->isPaused() && confirmAbort() )
+    if( !m_pStatusDialog->m_isLoopRunning && m_pStatusDialog->isPaused() && confirmAbort() )
     {
+        if( !m_cdngStagingPath.isEmpty() )
+        {
+            QDir( m_cdngStagingPath ).removeRecursively();
+            m_cdngStagingPath.clear();
+        }
+        free( m_pExportedFramesArray );
+        m_pExportedFramesArray = nullptr;
+        m_dontDraw = false;
         emit exportReady();
     }
 }
 
-//Abort export and clear queue
 void MainWindow::exportAbort( void )
 {
     m_exportAbortPressed = true;
-    m_exportQueue.clear();
+    m_exportBatchFailed = true;
 }
 
 //Draw the frame when render thread is ready
@@ -10792,7 +11019,7 @@ void MainWindow::on_lineEditDarkFrameFile_textChanged(const QString &arg1)
 //Check if there is an update availlable
 void MainWindow::on_actionCheckForUpdates_triggered( void )
 {
-    CUpdaterDialog dialog( this, QString( "https://api.github.com/repos/ilia3101/MLV-App/releases" ), GITVERSION, false );
+    CUpdaterDialog dialog( this, QString( "https://api.github.com/repos/DleckDevin/MLV-App-Community-Edition/releases" ), GITVERSION, false );
     dialog.exec();
 
     QSettings set( QSettings::UserScope, "magiclantern.MLVApp", "MLVApp" );
@@ -10804,7 +11031,7 @@ void MainWindow::on_actionCheckForUpdates_triggered( void )
 //Autocheck for updates told there is an update
 void MainWindow::updateCheck(void)
 {
-    Updater *pUpdater = new Updater(this, QString( "https://api.github.com/repos/ilia3101/MLV-App/releases" ), GITVERSION);
+    Updater *pUpdater = new Updater(this, QString( "https://api.github.com/repos/DleckDevin/MLV-App-Community-Edition/releases" ), GITVERSION);
     if( pUpdater->isUpdateAvailable() ) on_actionCheckForUpdates_triggered();
     else checkFocusPixelUpdate();
     delete pUpdater;
@@ -10845,6 +11072,7 @@ void MainWindow::on_toolButtonNextLut_clicked()
     //Sort
     QStringList lutFileList;
     while( lutFileIt.hasNext() ) lutFileList.append( lutFileIt.next() );
+    if( lutFileList.isEmpty() ) return;
     lutFileList.sort();
 
     // Find the next file from the currently chosen one
@@ -10878,6 +11106,7 @@ void MainWindow::on_toolButtonPrevLut_clicked()
     //Sort
     QStringList lutFileList;
     while( lutFileIt.hasNext() ) lutFileList.append( lutFileIt.next() );
+    if( lutFileList.isEmpty() ) return;
     lutFileList.sort();
 
     // Find the previous file from the currently chosen one
@@ -10911,19 +11140,22 @@ void MainWindow::on_lineEditLutName_textChanged(const QString &arg1)
         QByteArray lutName = arg1.toLatin1();
 #endif
         char errorMessage[256] = { 0 };
+        m_pRenderThread->lock();
         int ret = load_lut( m_pProcessingObject->lut, lutName.data(), errorMessage );
+        m_pRenderThread->unlock();
         if( ret < 0 )
         {
             QMessageBox::critical( this, tr( "Error" ), tr( "%1" ).arg( errorMessage ), QMessageBox::Cancel, QMessageBox::Cancel );
             ui->lineEditLutName->setText( "" );
-            unload_lut( m_pProcessingObject->lut );
             return;
         }
         m_lastLutFileName = arg1;
     }
     else
     {
+        m_pRenderThread->lock();
         unload_lut( m_pProcessingObject->lut );
+        m_pRenderThread->unlock();
         ui->lineEditLutName->setText( "" );
     }
 
@@ -10998,7 +11230,7 @@ void MainWindow::on_actionShowInFinder_triggered( void )
 #ifdef _WIN32    //Code for Windows
     QProcess::startDetached("explorer.exe", {"/select,", QDir::toNativeSeparators(path)});
 #elif defined(__APPLE__)    //Code for Mac
-    QProcess::execute("/usr/bin/osascript", {"-e", "tell application \"Finder\" to reveal POSIX file \"" + path + "\""});
+    QProcess::execute("/usr/bin/osascript", {"-e", "tell application \"Finder\" to reveal POSIX file \"" + appleScriptPathLiteral( path ) + "\""});
     QProcess::execute("/usr/bin/osascript", {"-e", "tell application \"Finder\" to activate"});
 #elif defined( Q_OS_LINUX )
     QProcess::startDetached("xdg-open", {QFileInfo(path).absolutePath()});
@@ -11025,9 +11257,8 @@ void MainWindow::on_actionOpenWithExternalApplication_triggered( void )
     QFileInfo info( m_externalApplicationName );
     QString path = info.fileName();
     if( path.endsWith( ".app" ) ) path = path.left( path.size() - 4 );
-    QProcess::startDetached( QString( "open -a \"%1\" \"%2\"" )
-                           .arg( path )
-                           .arg( GET_RECEIPT( m_pProxyModel->mapToSource( m_pSelectionModel->currentIndex() ).row() )->fileName() ) );
+    QProcess::startDetached( "open", { "-a", path,
+        GET_RECEIPT( m_pProxyModel->mapToSource( m_pSelectionModel->currentIndex() ).row() )->fileName() } );
 #else    //Code for Windows & Linux
     //First check -> select app if fail
     if( !QFileInfo( m_externalApplicationName ).exists() ) on_actionSelectExternalApplication_triggered();
@@ -11078,11 +11309,9 @@ void MainWindow::openRecentSession(QString fileName)
     if( SESSION_CLIP_COUNT && askToSaveCurrentSession() ) return;
 
     m_inOpeningProcess = true;
-    openSession( fileName );
+    if( !openSession( fileName ) ) { m_inOpeningProcess = false; return; }
     //Show last imported file
     showFileInEditor( SESSION_CLIP_COUNT - 1 );
-    m_sessionFileName = fileName;
-    m_lastSessionFileName = fileName;
     m_inOpeningProcess = false;
     selectDebayerAlgorithm();
 }
@@ -11514,11 +11743,8 @@ void MainWindow::checkFocusPixelUpdate()
 QModelIndexList MainWindow::selectedClipsList()
 {
     QModelIndexList list;
-    for( int i = 0; i < m_pSelectionModel->selectedIndexes().size(); i++ )
-    {
-        if( m_pSelectionModel->selectedIndexes().at(i).column() != 0 ) continue;
-        list.append( m_pSelectionModel->selectedIndexes().at(i) );
-    }
+    for( const QModelIndex &index : m_pSelectionModel->selectedIndexes() )
+        if( index.column() == 0 ) list.append( index );
     return list;
 }
 
@@ -11588,11 +11814,7 @@ void MainWindow::on_actionSaveSessionMetadata_triggered()
                                            tr("CSV (*.csv)"));
 
     //Abort selected
-    if( fileName.size() == 0 ) return;
-
-    //Add ending, if it got lost using some OS...
-    if( !fileName.endsWith( ".csv" ) ) fileName.append( ".csv" );
-
-    //Write file
-    m_pModel->writeMetadataToCsv( fileName );
+    if( !completeSavePath( this, fileName, ".csv" ) ) return;
+    if( !m_pModel->writeMetadataToCsv( fileName ) )
+        QMessageBox::critical( this, APPNAME, tr( "Could not save session metadata: %1" ).arg( fileName ) );
 }

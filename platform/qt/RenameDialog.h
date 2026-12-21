@@ -28,6 +28,7 @@ private slots:
 
 private:
     Ui::RenameDialog *ui;
+    QString m_extension;
 };
 
 #endif // RENAMEDIALOG_H

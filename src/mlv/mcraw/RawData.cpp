@@ -20,6 +20,8 @@
 #include <cstdint>
 #include <vector>
 #include <cstring>
+#include <algorithm>
+#include <new>
 #if defined(__x86_64__)
 #include <immintrin.h>
 #endif
@@ -504,7 +506,8 @@ namespace motioncam {
     
     inline
     const uint8_t* Decode16_ONE(uint16_t* output, const uint8_t* input) {
-        auto input16 = reinterpret_cast<const uint16_t*>(input);
+        uint16_t input16[8];
+        std::memcpy(input16, input, sizeof(input16));
         
         const UInt16x8 p(
             input16[0],
@@ -537,16 +540,15 @@ namespace motioncam {
     }
     
     inline
-    size_t DecodeBlock(
+    bool DecodeBlock(
         uint16_t* output,
         const uint16_t bits,
         const uint8_t* input,
-        const size_t offset,
+        size_t& offset,
         const size_t len)
     {
         // Don't decode if past end of input
-        if(offset + ENCODING_BLOCK_LENGTH[bits] > len)
-            return len - offset;
+        if (bits > 16 || offset > len || size_t(ENCODING_BLOCK_LENGTH[bits]) > len - offset) return false;
      
         input += offset;
 
@@ -586,23 +588,28 @@ namespace motioncam {
                 break;
         }
 
-        return ENCODING_BLOCK_LENGTH[bits];
+        offset += ENCODING_BLOCK_LENGTH[bits];
+        return true;
     }
     
     inline
-    size_t DecodeMetadata(
+    bool DecodeMetadata(
         const uint8_t* input,
         size_t offset,
         const size_t len,
+        size_t required,
         std::vector<uint16_t>& outMetadata)
     {
+        if (offset > len || len - offset < 4) return false;
         uint32_t numBlocks =
                  static_cast<uint32_t>(input[offset])
             |   (static_cast<uint32_t>(input[offset+1]) << 8)
             |   (static_cast<uint32_t>(input[offset+2]) << 16)
             |   (static_cast<uint32_t>(input[offset+3]) << 24);
     
-        outMetadata.resize(numBlocks);
+        size_t padded = (required + ENCODING_BLOCK - 1) / ENCODING_BLOCK * ENCODING_BLOCK;
+        if (numBlocks < padded || padded / ENCODING_BLOCK > (len - offset - 4) / HEADER_LENGTH) return false;
+        outMetadata.resize(padded);
         offset += 4;
         
         uint8_t bits;
@@ -611,11 +618,12 @@ namespace motioncam {
         // Decode bits
         uint16_t* data = outMetadata.data();
 
-        for(int i = 0; i < numBlocks; i+=ENCODING_BLOCK) {
+        for (size_t index = 0; index < padded; index += ENCODING_BLOCK) {
+            if (len - offset < HEADER_LENGTH) return false;
             DecodeHeader(bits, reference, input+offset);
             
             offset += HEADER_LENGTH;
-            offset += DecodeBlock(data, bits, input, offset, len);
+            if (!DecodeBlock(data, bits, input, offset, len)) return false;
             
             for(int x = 0; x < ENCODING_BLOCK; x++)
                 data[x] += reference;
@@ -623,7 +631,7 @@ namespace motioncam {
             data += ENCODING_BLOCK;
         }
         
-        return offset;
+        return true;
     }
     
     void ReadMetadataHeader(const uint8_t* input, uint32_t& encodedWidth, uint32_t& encodedHeight, uint32_t& bitsOffset, uint32_t& refsOffset) {
@@ -671,22 +679,22 @@ namespace motioncam {
         std::vector<uint16_t> bits, refs;
         uint32_t encodedWidth, encodedHeight, bitsOffset, refsOffset;
 
+        if (len < METADATA_OFFSET) return 0;
         ReadMetadataHeader(input, encodedWidth, encodedHeight, bitsOffset, refsOffset);
         
-        if(bitsOffset > len || refsOffset > len)
+        if (bitsOffset < METADATA_OFFSET || refsOffset < METADATA_OFFSET || bitsOffset > len || refsOffset > len)
             return 0;
         
         if(encodedWidth % ENCODING_BLOCK > 0)
             return 0;
             
-        if(encodedWidth < width)
+        if (encodedWidth < uint32_t(width) || encodedWidth > 65536 || encodedHeight != uint32_t(height) || encodedHeight % 4)
             return 0;
 
-        // Decode bits
-        DecodeMetadata(input, bitsOffset, len, bits);
-        
-        // Decode refs
-        DecodeMetadata(input, refsOffset, len, refs);
+        size_t required = size_t(encodedWidth / ENCODING_BLOCK) * encodedHeight;
+        size_t payloadEnd = std::min(bitsOffset, refsOffset);
+        if (!DecodeMetadata(input, bitsOffset, bitsOffset < refsOffset ? refsOffset : len, required, bits) ||
+            !DecodeMetadata(input, refsOffset, refsOffset < bitsOffset ? bitsOffset : len, required, refs)) return 0;
 
         size_t offset = METADATA_OFFSET;
         
@@ -702,10 +710,10 @@ namespace motioncam {
                 uint16_t blockBits[4] = { bits[metadataIdx], bits[metadataIdx+1], bits[metadataIdx+2], bits[metadataIdx+3] };
                 uint16_t blockRef[4] = { refs[metadataIdx], refs[metadataIdx+1], refs[metadataIdx+2], refs[metadataIdx+3] };
             
-                offset += DecodeBlock(&p0[0], blockBits[0], input, offset, len);
-                offset += DecodeBlock(&p1[0], blockBits[1], input, offset, len);
-                offset += DecodeBlock(&p2[0], blockBits[2], input, offset, len);
-                offset += DecodeBlock(&p3[0], blockBits[3], input, offset, len);
+                if (!DecodeBlock(p0, blockBits[0], input, offset, payloadEnd) ||
+                    !DecodeBlock(p1, blockBits[1], input, offset, payloadEnd) ||
+                    !DecodeBlock(p2, blockBits[2], input, offset, payloadEnd) ||
+                    !DecodeBlock(p3, blockBits[3], input, offset, payloadEnd)) return 0;
 
                 for(int i = 0; i < ENCODING_BLOCK; i+=2) {
                     row0[x + i]     = p0[i/2] + blockRef[0];
@@ -743,9 +751,13 @@ namespace motioncam {
 
 extern "C" size_t mr_decode_video_frame(uint8_t *dstData, uint8_t *srcData, uint32_t srcSize, int width, int height, int compression_type)
 {
-    if (compression_type == MOTIONCAM_COMPRESSION_TYPE) {
-        return motioncam::raw::Decode((uint16_t*)dstData, width, height, srcData, srcSize);
+    if (!dstData || !srcData || !srcSize || width <= 0 || height <= 0 || width > UINT16_MAX || height > UINT16_MAX ||
+        size_t(width) * height > SIZE_MAX / sizeof(uint16_t)) return 0;
+    try {
+        if (compression_type == MOTIONCAM_COMPRESSION_TYPE)
+            return motioncam::raw::Decode((uint16_t*)dstData, width, height, srcData, srcSize);
+        return motioncam::raw::DecodeLegacy((uint16_t*)dstData, width, height, srcData, srcSize);
+    } catch (const std::bad_alloc&) {
+        return 0;
     }
-
-    return motioncam::raw::DecodeLegacy((uint16_t*)dstData, width, height, srcData, srcSize);
 }

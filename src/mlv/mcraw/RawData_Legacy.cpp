@@ -387,8 +387,7 @@ namespace motioncam {
         uint8_t bits;
 
         // Don't decode if past end of input
-        if(offset + HEADER_LENGTH >= len)
-            return len - offset;
+        if (offset > len || len - offset < HEADER_LENGTH) return 0;
 
         input += offset;
         
@@ -398,8 +397,7 @@ namespace motioncam {
         bits = std::min((uint8_t)16, bits);
         
         // Don't decode if past end of input
-        if(offset + HEADER_LENGTH + ENCODING_BLOCK_LENGTH[bits] >= len)
-            return len - offset;
+        if (size_t(ENCODING_BLOCK_LENGTH[bits]) > len - offset - HEADER_LENGTH) return 0;
         
         switch (bits) {
             case 0:
@@ -451,27 +449,6 @@ namespace motioncam {
         // Account for padding at the end
         const int paddedWidth = GetPaddedWidth(width);
 
-        // Get decoding offset blocks if available
-        std::vector<uint32_t> decodeOffsets;
-        decodeOffsets.reserve(5);
-        
-        uint8_t marker = input[len - 1];
-        size_t decodeOffset = len - 1;
-        
-        while(marker == 0xFF) {
-            uint32_t pos =
-                ((uint32_t) input[decodeOffset-4] << 24) |
-                ((uint32_t) input[decodeOffset-3] << 16) |
-                ((uint32_t) input[decodeOffset-2] << 8)  |
-                ((uint32_t) input[decodeOffset-1]);
-            
-            decodeOffsets.push_back(pos);
-            
-            decodeOffset -= 5;
-            marker = input[decodeOffset];
-        }
-
-
         std::vector<uint16_t> row(paddedWidth);
         uint16_t reference0, reference1;
         uint16_t p[ENCODING_BLOCK];
@@ -480,8 +457,12 @@ namespace motioncam {
 
         for(int y = 0; y < height; y++) {
             for(int x = 0; x < paddedWidth; x += ENCODING_BLOCK) {
-                offset += DecodeBlock(&p[0], reference0, input, offset, len);
-                offset += DecodeBlock(&p[16], reference1, input, offset, len);
+                size_t first = DecodeBlock(&p[0], reference0, input, offset, len);
+                if (!first) return 0;
+                offset += first;
+                size_t second = DecodeBlock(&p[16], reference1, input, offset, len);
+                if (!second) return 0;
+                offset += second;
 
                 for(int i = 0; i < ENCODING_BLOCK; i+=2) {
                     row[x + i]   = p[i/2] + reference0;

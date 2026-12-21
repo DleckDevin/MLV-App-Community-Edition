@@ -1,0 +1,139 @@
+name: MLV App CE Linux Release
+
+on:
+  push:
+    tags:
+      - 'ce-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: linux-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Qt6 and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential g++ make qmake6 qt6-base-dev qt6-multimedia-dev \
+            qt6-qpa-plugins curl file libgomp1
+
+      - name: Build Qt6 application
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mlvapp-build"
+          cd "$RUNNER_TEMP/mlvapp-build"
+          qmake6 "$GITHUB_WORKSPACE/platform/qt/MLVApp.pro" CONFIG+=release DEFINES+=APP_IMAGE
+          make -j"$(nproc)"
+
+      - name: Assemble AppDir
+        shell: bash
+        run: |
+          set -euo pipefail
+          build="$RUNNER_TEMP/mlvapp-build"
+          appdir="$RUNNER_TEMP/mlvapp-appdir"
+          mkdir -p "$appdir/usr/bin" \
+            "$appdir/usr/share/applications" \
+            "$appdir/usr/share/icons/hicolor/512x512/apps"
+          cp "$build/mlvapp" "$appdir/usr/bin/mlvapp"
+          cp platform/qt/mlvapp.desktop "$appdir/usr/share/applications/mlvapp.desktop"
+          cp platform/qt/RetinaIMG/MLVAPP.png \
+            "$appdir/usr/share/icons/hicolor/512x512/apps/MLVAPP.png"
+          tar -C "$appdir/usr/bin" -xJf platform/qt/FFmpeg/ffmpegLinux.tar.xz \
+            --strip-components=1 --wildcards '*/ffmpeg'
+          tar -C "$appdir/usr/bin" -xJf platform/qt/raw2mlv/raw2mlvLinux.tar.xz \
+            --strip-components=1 --wildcards '*/raw2mlv'
+          mkdir -p "$appdir/usr/plugins/platforms"
+          cp /usr/lib/x86_64-linux-gnu/qt6/plugins/platforms/libqoffscreen.so \
+            "$appdir/usr/plugins/platforms/libqoffscreen.so"
+          chmod 0755 "$appdir/usr/bin/mlvapp" "$appdir/usr/bin/ffmpeg" "$appdir/usr/bin/raw2mlv"
+
+      - name: Install linuxdeploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/mlvapp-tools"
+          mkdir -p "$tools"
+          curl --fail --location --retry 3 \
+            --output "$tools/linuxdeploy-x86_64.AppImage" \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          curl --fail --location --retry 3 \
+            --output "$tools/linuxdeploy-plugin-qt-x86_64.AppImage" \
+            https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod 0755 "$tools"/*.AppImage
+          ln -s "$tools/linuxdeploy-plugin-qt-x86_64.AppImage" "$tools/linuxdeploy-plugin-qt"
+
+      - name: Package AppImage
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/mlvapp-tools"
+          build="$RUNNER_TEMP/mlvapp-build"
+          appdir="$RUNNER_TEMP/mlvapp-appdir"
+          export PATH="$tools:$PATH"
+          export QMAKE=/usr/bin/qmake6
+          export QT_PLUGIN_PATH=/usr/lib/x86_64-linux-gnu/qt6/plugins
+          "$tools/linuxdeploy-x86_64.AppImage" --appimage-extract-and-run \
+            --appdir="$appdir" \
+            --executable="$appdir/usr/bin/mlvapp" \
+            --desktop-file="$appdir/usr/share/applications/mlvapp.desktop" \
+            --icon-file="$appdir/usr/share/icons/hicolor/512x512/apps/MLVAPP.png" \
+            --plugin qt --output appimage --verbosity 1
+          if [[ "$GITHUB_REF" == refs/tags/ce-v* ]]; then
+            version="$GITHUB_REF_NAME"
+          else
+            version="manual-${GITHUB_SHA:0:12}"
+          fi
+          cp "$build/MLV_App-x86_64.AppImage" \
+            "$RUNNER_TEMP/MLVAppCE-${version}-linux-x86_64.AppImage"
+          sha256sum "$RUNNER_TEMP/MLVAppCE-${version}-linux-x86_64.AppImage" \
+            > "$RUNNER_TEMP/MLVAppCE-${version}-linux-x86_64.AppImage.sha256"
+
+      - name: Run packaged smoke checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          appimage=$(find "$RUNNER_TEMP" -maxdepth 1 -name 'MLVAppCE-*-linux-x86_64.AppImage' -print -quit)
+          test -n "$appimage"
+          QT_QPA_PLATFORM=offscreen "$appimage" --list-scripts --json
+          file "$appimage" | grep -q 'x86-64'
+
+      - name: Upload manual build artifact
+        if: ${{ !startsWith(github.ref, 'refs/tags/ce-v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mlvapp-ce-linux-x86_64-manual
+          path: |
+            ${{ runner.temp }}/MLVAppCE-*-linux-x86_64.AppImage
+            ${{ runner.temp }}/MLVAppCE-*-linux-x86_64.AppImage.sha256
+          retention-days: 3
+
+      - name: Publish tagged release
+        if: ${{ startsWith(github.ref, 'refs/tags/ce-v') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          appimage=$(find "$RUNNER_TEMP" -maxdepth 1 -name 'MLVAppCE-*-linux-x86_64.AppImage' -print -quit)
+          checksum="$appimage.sha256"
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$appimage" "$checksum" \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$appimage" "$checksum" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "MLV App CE $GITHUB_REF_NAME" \
+              --generate-notes
+          fi

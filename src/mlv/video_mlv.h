@@ -71,8 +71,9 @@ void getMlvProcessedFrame16(mlvObject_t * video, uint64_t frameIndex, uint16_t *
 /* Unpacks the bits of a frame to get a bayer B&W image (without black level correction)
  * Needs memory to return to, sized: sizeof(float) * getMlvHeight(urvid) * getMlvWidth(urvid)
  * Output values will be in range 0-65535 (16 bit), float is only because AMAzE uses it */
+/* Returns zero on success and nonzero when the frame cannot be decoded or allocated. */
 int getMlvRawFrameUint16(mlvObject_t * video, uint64_t frameIndex, uint16_t * unpackedFrame);
-void getMlvRawFrameFloat(mlvObject_t * video, uint64_t frameIndex, float * outputFrame);
+int getMlvRawFrameFloat(mlvObject_t * video, uint64_t frameIndex, float * outputFrame);
 
 /* Gets a debayered 16 bit frame */
 void getMlvRawFrameDebayered(mlvObject_t * video, uint64_t frameIndex, uint16_t * outputFrame);
@@ -90,17 +91,11 @@ void setMlvLosslessBpp(mlvObject_t * video);
  ********* PRIVATE AREA *********
  ********************************/
 
-/* Add as many of these as you want :) */
-void an_mlv_cache_thread(mlvObject_t * video);
-
 /* Marks all frames as not cached */
 void mark_mlv_uncached(mlvObject_t * video);
 
 /* Clears cache by freeing then reallocating (RAM usage down until frames written) */
 void clear_mlv_cache(mlvObject_t * video);
-
-/* Returns 1 on success, or 0 if all are cached */
-int find_mlv_frame_to_cache(mlvObject_t * video, uint64_t *index); /* Outputs to *index */
 
 /* Adds one thread, active total can be checked in mlvObject->cache_thread_count */
 void add_mlv_cache_thread(mlvObject_t * video);
@@ -110,11 +105,11 @@ void cache_mlv_frames(mlvObject_t * video);
 
 /* Gets a debayered frame; how is it different from getMlvRawFrameDebayered?... it doesn't get it from cache ever
  * also you must allocate it some temporary memory because that's how it works and you shouldnt be looking anyway */
-void get_mlv_raw_frame_debayered(mlvObject_t * video,
-                                  uint64_t frame_index,
-                                  float * temp_memory,
-                                  uint16_t * output_frame,
-                                  int debayer_type ); /* Debayer type: 0=bilinear 1=amaze */
+int get_mlv_raw_frame_debayered(mlvObject_t * video,
+                                 uint64_t frame_index,
+                                 float * temp_memory,
+                                 uint16_t * output_frame,
+                                 int debayer_type ); /* Debayer type: 0=bilinear 1=amaze */
 
 /* Thumbnail Creation with a downscaled raw image sub-sampling algorithm is used. */
 int create_thumbnail(mlvObject_t * video, uint8_t * thumbnail_img, int downscaled_factor, int width, int height, int threads);

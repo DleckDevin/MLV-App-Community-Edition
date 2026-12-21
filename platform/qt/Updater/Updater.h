@@ -9,8 +9,7 @@
 #define UPDATER_H
 
 #include <QObject>
-#include "../DownloadManager.h"
-#include <QFile>
+#include <vector>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -28,15 +27,14 @@ public:
     typedef std::vector<VersionEntry> ChangeLog;
 
     explicit Updater( QObject *parent = nullptr, QUrl url = QUrl(), QString version = "" );
-    ~Updater();
-
     bool isUpdateAvailable( void );
+    bool checkSucceeded() const { return m_checkSucceeded; }
     ChangeLog getUpdateChangelog( void ){ return m_changelog; }
     QString getDownloadUrl( void ){ return m_downloadUrl; }
 
 private:
-    DownloadManager *m_manager;
-    QJsonArray getReleaseList( void );
+    bool readReleases( const QByteArray &data );
+    bool m_checkSucceeded = false;
     ChangeLog m_changelog;
     QUrl m_url;
     QString m_version;

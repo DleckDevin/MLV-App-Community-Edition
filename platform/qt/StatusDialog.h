@@ -9,7 +9,7 @@
 #define STATUSDIALOG_H
 
 #include <QDialog>
-#include <QDateTime>
+#include <QElapsedTimer>
 #include "ui_StatusDialog.h"
 
 namespace Ui {
@@ -31,20 +31,21 @@ public:
     bool isPaused( void );
     void togglePauseResume( int state );
     QString getElapsedTimeString( void );
-    bool m_isLoopRunning;
+    bool m_isLoopRunning = false;
 
 protected:
     void keyPressEvent( QKeyEvent *event ) override;
 
 private:
-    uint32_t m_totalTodoFrames;
-    uint32_t m_jobFrames;
-    int32_t m_jobFramesDone;
-    QDateTime m_startTime;
-    QDateTime m_jobStartTime;
-    QDateTime m_pausedTime;
-    double m_secsElapsed;
-    bool m_paused;
+    uint32_t m_totalTodoFrames = 0;
+    uint32_t m_jobFrames = 0;
+    QElapsedTimer m_clock;
+    qint64 m_jobStart = 0;
+    qint64 m_pauseStart = 0;
+    qint64 m_pausedDuration = 0;
+    double m_avgSecsPerFrame = 0;
+    bool m_paused = false;
+    qint64 elapsedMs() const;
     QString getTimeString( double secsRemaining );
 
 signals:

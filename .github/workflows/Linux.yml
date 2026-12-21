@@ -2,10 +2,6 @@ name: Linux Release
 
 on:
   workflow_dispatch:
-    branches: [ "master" ]
-
-  pull_request:
-    branches: [ "master" ]
 
 env:
   SOURCE_DIR:   ${{ github.workspace }}/platform

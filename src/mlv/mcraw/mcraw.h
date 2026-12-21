@@ -142,6 +142,7 @@ void mr_decoder_free(mr_ctx_t *ctx);
 int mr_decoder_open(mr_ctx_t *ctx, const char *filename);
 int mr_decoder_parse(mr_ctx_t *ctx);
 void mr_decoder_close(mr_ctx_t *ctx);
+const char* mr_get_error_message(const mr_ctx_t *ctx);
 
 // The following functions might be used without a decoder context.
 
@@ -154,6 +155,7 @@ void mr_dump(mr_ctx_t *ctx);
 FILE* mr_get_file_handle(mr_ctx_t *ctx);
 
 uint32_t mr_get_frame_count(mr_ctx_t *ctx);
+uint64_t mr_get_data_end(const mr_ctx_t *ctx);
 uint32_t mr_get_audio_packet_count(mr_ctx_t *ctx);
 mr_buffer_offset_t* mr_get_index(mr_ctx_t *ctx);
 mr_buffer_offset_t* mr_get_audio_index(mr_ctx_t *ctx);

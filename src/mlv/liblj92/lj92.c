@@ -22,6 +22,7 @@ SOFTWARE.
 */
 
 #include <stdint.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -328,9 +329,10 @@ static int receive(ljp* self,int ssss) {
 }
 
 static int extend(ljp* self,int v,int t) {
+    if (t == 0) return 0;
     int vt = 1<<(t-1);
     if (v < vt) {
-        vt = (-1 << t) + 1;
+        vt = -((1 << t) - 1);
         v = v + vt;
     }
     return v;
@@ -349,7 +351,11 @@ inline static int nextdiff(ljp* self) {
     int ix = self->ix;
     int next;
     while (cnt < huffbits) {
-        next = *(u16*)&self->data[ix];
+        if (ix < 0 || ix + 1 >= self->datalen) {
+            self->ix = self->datalen;
+            return 0;
+        }
+        next = (u16)self->data[ix] | ((u16)self->data[ix + 1] << 8);
         int one = next&0xFF;
         int two = next>>8;
         b = (b<<16)|(one<<8)|two;
@@ -372,9 +378,15 @@ inline static int nextdiff(ljp* self) {
     int diff;
     if (t == 16) {
         diff = 1 << 15;
+    } else if (t == 0) {
+        diff = 0;
     } else {
         while (cnt < t) {
-            next = *(u16*)&self->data[ix];
+            if (ix < 0 || ix + 1 >= self->datalen) {
+                self->ix = self->datalen;
+                return 0;
+            }
+            next = (u16)self->data[ix] | ((u16)self->data[ix + 1] << 8);
             int one = next&0xFF;
             int two = next>>8;
             b = (b<<16)|(one<<8)|two;
@@ -389,7 +401,7 @@ inline static int nextdiff(ljp* self) {
         diff = b >> cnt;
         int vt = 1<<(t-1);
         if (diff < vt) {
-            vt = (-1 << t) + 1;
+            vt = -((1 << t) - 1);
             diff += vt;
         }
     }
@@ -658,7 +670,7 @@ static void free_memory(ljp* self) {
 int lj92_open(lj92* lj,
               uint8_t* data, int datalen,
               int* width,int* height, int* bitdepth, int* components) {
-    ljp* self = (ljp*)calloc(sizeof(ljp),1);
+    ljp* self = (ljp*)calloc(1, sizeof(ljp));
     if (self==NULL) return LJ92_ERROR_NO_MEMORY;
 
     self->data = (u8*)data;
@@ -735,6 +747,10 @@ typedef struct _lje {
     int huffsym[18];
 } lje;
 
+static inline int differenceCategory(int32_t diff) {
+    return diff ? 32 - __builtin_clz((unsigned)abs(diff)) : 0;
+}
+
 int frequencyScan(lje* self) {
     // Scan through the tile using the standard type 6 prediction
     // Need to cache the previous 2 row in target coordinates because of tiling
@@ -742,6 +758,7 @@ int frequencyScan(lje* self) {
     int pixcount = self->width*self->height;
     int scan = self->readLength;
     uint16_t* rowcache = (uint16_t*)calloc(1,self->width*4);
+    if (!rowcache) return LJ92_ERROR_NO_MEMORY;
     uint16_t* rows[2];
     rows[0] = rowcache;
     rows[1] = &rowcache[self->width];
@@ -777,9 +794,7 @@ int frequencyScan(lje* self) {
         diff = rows[1][col] - Px;
         diff = diff%65536;
         diff = (int16_t)diff;
-        int ssss = 32 - __builtin_clz(abs(diff));
-        if (diff==0) ssss=0;
-        self->hist[ssss]++;
+        self->hist[differenceCategory(diff)]++;
         //printf("%d %d %d %d %d %d\n",col,row,p,Px,diff,ssss);
         pixel++;
         scan--;
@@ -1039,6 +1054,7 @@ int writeBody(lje* self) {
     int pixcount = self->width*self->height;
     int scan = self->readLength;
     uint16_t* rowcache = (uint16_t*)calloc(1,self->width*4);
+    if (!rowcache) return LJ92_ERROR_NO_MEMORY;
     uint16_t* rows[2];
     rows[0] = rowcache;
     rows[1] = &rowcache[self->width];
@@ -1047,11 +1063,22 @@ int writeBody(lje* self) {
     int row = 0;
     int Px = 0;
     int32_t diff = 0;
-    //int bitcount = 0;
     uint8_t* out = self->encoded;
-    int w = self->encodedWritten;
-    uint8_t next = 0;
-    uint8_t nextbits = 8;
+    int written = self->encodedWritten;
+    uint64_t pending = 0;
+    unsigned pendingBits = 0;
+    struct {
+        uint32_t prefix;
+        uint32_t mask;
+        unsigned bits;
+    } codes[17];
+    for (int category = 0; category <= 16; ++category) {
+        const int symbol = self->huffsym[category];
+        const unsigned magnitudeBits = category == 16 ? 0 : category;
+        codes[category].prefix = (uint32_t)self->huffenc[symbol] << magnitudeBits;
+        codes[category].mask = (1u << magnitudeBits) - 1;
+        codes[category].bits = self->huffbits[symbol] + magnitudeBits;
+    }
     while (pixcount--) {
         uint16_t p = *pixel;
         if (self->delinearize) p = self->delinearize[p];
@@ -1068,70 +1095,21 @@ int writeBody(lje* self) {
         diff = rows[1][col] - Px;
         diff = diff%65536;
         diff = (int16_t)diff;
-        int ssss = 32 - __builtin_clz(abs(diff));
-        if (diff==0) ssss=0;
-        //printf("%d %d %d %d %d\n",col,row,Px,diff,ssss);
-
-        // Write the huffman code for the ssss value
-        int huffcode = self->huffsym[ssss];
-        int huffenc = self->huffenc[huffcode];
-        int huffbits = self->huffbits[huffcode];
-
-        int vt = ssss>0?(1<<(ssss-1)):0;
-        //printf("%d %d %d %d\n",rows[1][col],Px,diff,Px+diff);
-#ifdef DEBUG
-#endif
-        if (diff < vt)
-            diff += (1 << (ssss))-1;
-
-        // Write the ssss
-        while (huffbits>0) {
-            int usebits = huffbits>nextbits?nextbits:huffbits;
-            // Add top usebits from huffval to next usebits of nextbits
-            int tophuff = huffenc >> (huffbits - usebits);
-            next |= (tophuff << (nextbits-usebits));
-            nextbits -= usebits;
-            huffbits -= usebits;
-            huffenc &= (1<<huffbits)-1;
-            if (nextbits==0) {
-                if(w >= self->encodedLength - 1)
-                {
-                    free(rowcache);
-                    return LJ92_ERROR_ENCODER;
-                }
-                out[w++] = next;
-                if (next==0xff) out[w++] = 0x0;
-                next = 0;
-                nextbits = 8;
+        const int category = differenceCategory(diff);
+        const uint32_t magnitude = ((uint32_t)diff - (diff < 0)) & codes[category].mask;
+        pending = (pending << codes[category].bits) | codes[category].prefix | magnitude;
+        pendingBits += codes[category].bits;
+        while (pendingBits >= 8) {
+            pendingBits -= 8;
+            const uint8_t byte = pending >> pendingBits;
+            if (written >= self->encodedLength - 2 - (byte == 0xff)) {
+                free(rowcache);
+                return LJ92_ERROR_ENCODER;
             }
-        }
-        // Write the rest of the bits for the value
-        if (ssss == 16) {
-            // Diff values (always 32678) for SSSS=16 are encoded with 0 bits
-            ssss = 0;
-        }
-        while (ssss>0) {
-            int usebits = ssss>nextbits?nextbits:ssss;
-            // Add top usebits from huffval to next usebits of nextbits
-            int tophuff = diff >> (ssss - usebits);
-            next |= (tophuff << (nextbits-usebits));
-            nextbits -= usebits;
-            ssss -= usebits;
-            diff &= (1<<ssss)-1;
-            if (nextbits==0) {
-                if(w >= self->encodedLength - 1)
-                {
-                    free(rowcache);
-                    return LJ92_ERROR_ENCODER;
-                }
-                out[w++] = next;
-                if (next==0xff) out[w++] = 0x0;
-                next = 0;
-                nextbits = 8;
-            }
+            out[written++] = byte;
+            if (byte == 0xff) out[written++] = 0;
         }
 
-        //printf("%d %d\n",diff,ssss);
         pixel++;
         scan--;
         col++;
@@ -1145,9 +1123,12 @@ int writeBody(lje* self) {
         }
     }
     // Flush the final bits
-    if (nextbits<8) {
-        out[w++] = next;
-        if (next==0xff) out[w++] = 0x0;
+    if (pendingBits) {
+        if (written >= self->encodedLength - 2) {
+            free(rowcache);
+            return LJ92_ERROR_ENCODER;
+        }
+        out[written++] = pending << (8 - pendingBits);
     }
 #ifdef DEBUG
     int sort[18];
@@ -1155,24 +1136,20 @@ int writeBody(lje* self) {
         sort[h] = h;
         printf("%d:%d\n",h,self->hist[h]);
     }
-    printf("Total bytes: %d\n",bitcount>>3);
+    printf("Total bytes: %d\n",written);
 #endif
     free(rowcache);
-    self->encodedWritten = w;
+    self->encodedWritten = written;
     return LJ92_ERROR_NONE;
 }
-/* Encoder
- * Read tile from an image and encode in one shot
- * Return the encoded data
- */
-int lj92_encode(uint16_t* image, int width, int height, int bitdepth,
-                int readLength, int skipLength,
-                uint16_t* delinearize,int delinearizeLength,
-                uint8_t** encoded, int* encodedLength) {
-    int ret = LJ92_ERROR_NONE;
-
-    lje* self = (lje*)calloc(sizeof(lje),1);
-    if (self==NULL) return LJ92_ERROR_NO_MEMORY;
+int lj92_encode_into(uint16_t *image, int width, int height, int bitdepth,
+                     int readLength, int skipLength, uint16_t *delinearize, int delinearizeLength,
+                     uint8_t *encoded, int capacity, int *encodedLength) {
+    if (!image || !encoded || !encodedLength || capacity < 66 || width <= 0 || height <= 0 ||
+        width > UINT16_MAX || height > UINT16_MAX || width > INT_MAX / height || bitdepth < 1 || bitdepth > 16)
+        return LJ92_ERROR_ENCODER;
+    lje encoder = {0};
+    lje *self = &encoder;
     self->image = image;
     self->width = width;
     self->height = height;
@@ -1181,39 +1158,43 @@ int lj92_encode(uint16_t* image, int width, int height, int bitdepth,
     self->skipLength = skipLength;
     self->delinearize = delinearize;
     self->delinearizeLength = delinearizeLength;
-    self->encodedLength = width*height*3+200;
-    self->encoded = malloc(self->encodedLength);
-    if (self->encoded==NULL) { free(self); return LJ92_ERROR_NO_MEMORY; }
+    self->encodedLength = capacity;
+    self->encoded = encoded;
     // Scan through data to gather frequencies of ssss prefixes
-    ret = frequencyScan(self);
-    if (ret != LJ92_ERROR_NONE) {
-        free(self->encoded);
-        free(self);
-        return ret;
-    }
+    int ret = frequencyScan(self);
+    if (ret != LJ92_ERROR_NONE) return ret;
     // Create encoded table based on frequencies
     createEncodeTable(self);
     // Write JPEG head and scan header
     writeHeader(self);
     // Scan through and do the compression
     ret = writeBody(self);
-    if (ret != LJ92_ERROR_NONE) {
-        free(self->encoded);
-        free(self);
-        return ret;
-    }
+    if (ret != LJ92_ERROR_NONE) return ret;
     // Finish
     writePost(self);
 #ifdef DEBUG
     printf("written:%d\n",self->encodedWritten);
 #endif
-    self->encoded = realloc(self->encoded,self->encodedWritten);
-    self->encodedLength = self->encodedWritten;
-    *encoded = self->encoded;
-    *encodedLength = self->encodedLength;
+    *encodedLength = self->encodedWritten;
+    return LJ92_ERROR_NONE;
+}
 
-    free(self);
-
-    return ret;
+int lj92_encode(uint16_t* image, int width, int height, int bitdepth,
+                int readLength, int skipLength,
+                uint16_t* delinearize,int delinearizeLength,
+                uint8_t** encoded, int* encodedLength) {
+    if (!encoded || width <= 0 || height <= 0 || width > (INT_MAX - 200) / 3 / height) return LJ92_ERROR_ENCODER;
+    int capacity = width * height * 3 + 200;
+    uint8_t *buffer = malloc(capacity);
+    if (!buffer) return LJ92_ERROR_NO_MEMORY;
+    int result = lj92_encode_into(image, width, height, bitdepth, readLength, skipLength, delinearize,
+                                  delinearizeLength, buffer, capacity, encodedLength);
+    if (result != LJ92_ERROR_NONE) {
+        free(buffer);
+        return result;
+    }
+    uint8_t *trimmed = realloc(buffer, *encodedLength);
+    *encoded = trimmed ? trimmed : buffer;
+    return LJ92_ERROR_NONE;
 }
 

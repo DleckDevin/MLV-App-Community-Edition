@@ -14,6 +14,8 @@
 #include <QList>
 #include <QDataStream>
 #include <QDebug>
+#include <QSignalBlocker>
+#include <algorithm>
 
 //From here for Preset Saving
 struct ExportPreset {
@@ -76,16 +78,61 @@ bool exportPresetLessThan(const ExportPreset &v1, const ExportPreset &v2)
 {
     return v1.name < v2.name;
 }
+
+static void registerExportPresetType()
+{
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    qRegisterMetaTypeStreamOperators<QList<ExportPreset> >("QList<ExportPreset>");
+#else
+    qRegisterMetaType<QList<ExportPreset> >();
+#endif
+}
+
+static QList<ExportPreset> readExportPresets()
+{
+    registerExportPresetType();
+    QSettings settings( QSettings::UserScope, "magiclantern.MLVApp", "MLVApp" );
+    return settings.value( "ExportPresets" ).value<QList<ExportPreset> >();
+}
+
+static void writeExportPresets( const QList<ExportPreset> &presets )
+{
+    registerExportPresetType();
+    QSettings settings( QSettings::UserScope, "magiclantern.MLVApp", "MLVApp" );
+    settings.setValue( "ExportPresets", QVariant::fromValue( presets ) );
+    settings.sync();
+}
+
+static ExportPreset currentExportPreset( const Ui::ExportSettingsDialog *ui, const QString &name )
+{
+    ExportPreset preset;
+    preset.name = name;
+    preset.currentCodecProfile = ui->comboBoxCodec->currentIndex();
+    preset.currentCodecOption = ui->comboBoxOption->currentIndex();
+    preset.debayerMode = ui->comboBoxDebayer->currentIndex();
+    preset.resize = ui->checkBoxResize->isChecked();
+    preset.resizeWidth = ui->spinBoxWidth->value();
+    preset.resizeHeight = ui->spinBoxHeight->value();
+    preset.fpsOverride = ui->checkBoxFpsOverride->isChecked();
+    preset.fps = ui->doubleSpinBoxFps->value();
+    preset.exportAudio = ui->checkBoxExportAudio->isChecked();
+    preset.heightLocked = ui->toolButtonLockHeight->isChecked();
+    preset.smooth = ui->comboBoxSmoothing->currentIndex();
+    preset.scaleAlgo = 0;
+    preset.hdrBlending = ui->checkBoxHdrBlending->isChecked();
+    return preset;
+}
 //Until here for Preset Saving
 
 //Constructor
 ExportSettingsDialog::ExportSettingsDialog(QWidget *parent, Scripting *scripting, uint8_t currentCodecProfile, uint8_t currentCodecOption, uint8_t debayerMode, bool resize, uint16_t resizeWidth, uint16_t resizeHeight, bool fpsOverride, double fps, bool exportAudio, bool heightLocked, uint8_t smooth, bool hdrBlending) :
     QDialog(parent),
-    ui(new Ui::ExportSettingsDialog)
+    ui(new Ui::ExportSettingsDialog),
+    m_lastAppliedPresetRow( -1 )
 {
     ui->setupUi(this);
     setWindowFlags( Qt::Dialog | Qt::WindowTitleHint | Qt::WindowCloseButtonHint );
-    m_blockOnce = true;
+    m_applyingPreset = true;
     ui->comboBoxCodec->setCurrentIndex( currentCodecProfile );
     on_comboBoxCodec_currentIndexChanged( currentCodecProfile );
     ui->comboBoxOption->setCurrentIndex( currentCodecOption );
@@ -120,22 +167,11 @@ ExportSettingsDialog::ExportSettingsDialog(QWidget *parent, Scripting *scripting
     ui->comboBoxPostExportScript->blockSignals( false );
 #endif
 
-    //Preset list
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    qRegisterMetaTypeStreamOperators<QList<ExportPreset> >("QList<ExportPreset>");
-#else
-    QVariant::fromValue<QList<ExportPreset>>(QList<ExportPreset>{}); // Dummy call for Qt6 https://stackoverflow.com/questions/70974383/qvariantvaluet-fails-to-convert-unless-qvariantfromvaluet-has-been-c
-#endif
-    QSettings set( QSettings::UserScope, "magiclantern.MLVApp", "MLVApp" );
-    QList<ExportPreset> presetList = set.value( "ExportPresets" ).value<QList<ExportPreset> >();
-    ui->listWidget->blockSignals( true );
-    for( int i = 0; i < presetList.count(); i++ )
-    {
-        QListWidgetItem *item = new QListWidgetItem( presetList.at(i).name );
-        item->setFlags( item->flags() | Qt::ItemIsEditable );
-        ui->listWidget->addItem( item );
-    }
-    ui->listWidget->blockSignals( false );
+    //Keep the visible order and persisted order identical.
+    ui->listWidget->setSortingEnabled( false );
+    populatePresetList();
+    m_applyingPreset = false;
+    updatePresetButtons();
 
     adjustSize();
 }
@@ -579,119 +615,143 @@ void ExportSettingsDialog::on_comboBoxSmoothing_currentIndexChanged(int index)
 //Add a new export preset
 void ExportSettingsDialog::on_toolButtonAddPreset_clicked()
 {
-    QListWidgetItem *newItem = new QListWidgetItem( "New Preset" );
-    newItem->setFlags( newItem->flags() | Qt::ItemIsEditable );
-    ui->listWidget->addItem( newItem );
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    qRegisterMetaTypeStreamOperators<QList<ExportPreset> >("QList<ExportPreset>");
-#endif
-    //Get existing list
-    QSettings set( QSettings::UserScope, "magiclantern.MLVApp", "MLVApp" );
-    QList<ExportPreset> presetList = set.value( "ExportPresets" ).value<QList<ExportPreset> >();
-    //Build new item
-    ExportPreset preset;
-    preset.name = "New Preset";
-    preset.currentCodecProfile = ui->comboBoxCodec->currentIndex();
-    preset.currentCodecOption = ui->comboBoxOption->currentIndex();
-    preset.debayerMode = ui->comboBoxDebayer->currentIndex();
-    preset.resize = ui->checkBoxResize->isChecked();
-    preset.resizeWidth = ui->spinBoxWidth->value();
-    preset.resizeHeight = ui->spinBoxHeight->value();
-    preset.fpsOverride = ui->checkBoxFpsOverride->isChecked();
-    preset.fps = ui->doubleSpinBoxFps->value();
-    preset.exportAudio = ui->checkBoxExportAudio->isChecked();
-    preset.heightLocked = ui->toolButtonLockHeight->isChecked();
-    preset.smooth = ui->comboBoxSmoothing->currentIndex();
-    preset.scaleAlgo = 0; //not used
-    preset.hdrBlending = ui->checkBoxHdrBlending->isChecked();
-    //Save item + list
-    presetList.append( preset );
-    std::sort( presetList.begin(), presetList.end(), exportPresetLessThan );
-    set.setValue( "ExportPresets", QVariant::fromValue(presetList) );
+    QList<ExportPreset> presetList = readExportPresets();
+    QString name = tr( "New Preset" );
+    int suffix = 2;
+    auto nameExists = [&presetList]( const QString &candidate ) {
+        for( const ExportPreset &preset : presetList )
+            if( preset.name.compare( candidate, Qt::CaseInsensitive ) == 0 ) return true;
+        return false;
+    };
+    while( nameExists( name ) ) name = tr( "New Preset %1" ).arg( suffix++ );
+
+    presetList.append( currentExportPreset( ui, name ) );
+    writeExportPresets( presetList );
+    const int selectedRow = presetList.size() - 1;
+    populatePresetList( selectedRow );
+    if( QListWidgetItem *item = ui->listWidget->currentItem() )
+    {
+        ui->listWidget->editItem( item );
+    }
 }
 
 //Delete selected export preset
 void ExportSettingsDialog::on_toolButtonDeletePreset_clicked()
 {
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    qRegisterMetaTypeStreamOperators<QList<ExportPreset> >("QList<ExportPreset>");
-#endif
-    //Get existing list
-    QSettings set( QSettings::UserScope, "magiclantern.MLVApp", "MLVApp" );
-    QList<ExportPreset> presetList = set.value( "ExportPresets" ).value<QList<ExportPreset> >();
-
-    int currentItem = ui->listWidget->currentRow();
-    if( currentItem >= presetList.count() ) return;
-    if( currentItem < 0 ) return;
+    const int currentItem = ui->listWidget->currentRow();
+    QList<ExportPreset> presetList = readExportPresets();
+    if( currentItem < 0 || currentItem >= presetList.count() ) return;
 
     presetList.removeAt( currentItem );
-    set.setValue( "ExportPresets", QVariant::fromValue(presetList) );
-    delete ui->listWidget->takeItem(currentItem);
+    writeExportPresets( presetList );
+    populatePresetList( qMin( currentItem, presetList.count() - 1 ) );
 }
 
-//Rename, double clicked export preset
-void ExportSettingsDialog::on_listWidget_itemChanged(QListWidgetItem *item)
+//Rename export preset
+void ExportSettingsDialog::on_listWidget_itemChanged( QListWidgetItem *item )
 {
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    qRegisterMetaTypeStreamOperators<QList<ExportPreset> >("QList<ExportPreset>");
-#endif
-    //Get existing list
-    QSettings set( QSettings::UserScope, "magiclantern.MLVApp", "MLVApp" );
-    QList<ExportPreset> presetList = set.value( "ExportPresets" ).value<QList<ExportPreset> >();
+    if( !item ) return;
+    const int currentItem = ui->listWidget->row( item );
+    QList<ExportPreset> presetList = readExportPresets();
+    if( currentItem < 0 || currentItem >= presetList.count() ) return;
 
-    int currentItem = ui->listWidget->currentRow();
-    if( currentItem >= presetList.count() ) return;
-    if( currentItem < 0 ) return;
-
-    ExportPreset preset = presetList.takeAt( currentItem );
-    preset.name = item->text();
-    presetList.insert( currentItem, preset );
-    std::sort( presetList.begin(), presetList.end(), exportPresetLessThan );
-    set.setValue( "ExportPresets", QVariant::fromValue(presetList) );
-}
-
-//Select export preset
-void ExportSettingsDialog::on_listWidget_itemClicked(QListWidgetItem *item)
-{
-    Q_UNUSED( item );
-
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    qRegisterMetaTypeStreamOperators<QList<ExportPreset> >("QList<ExportPreset>");
-#endif
-    //Get existing list
-    QSettings set( QSettings::UserScope, "magiclantern.MLVApp", "MLVApp" );
-    QList<ExportPreset> presetList = set.value( "ExportPresets" ).value<QList<ExportPreset> >();
-
-    int currentItem = ui->listWidget->currentRow();
-    if( currentItem >= presetList.count() ) return;
-    if( currentItem < 0 ) return;
-
-    ui->comboBoxCodec->setCurrentIndex( presetList.at(currentItem).currentCodecProfile );
-    on_comboBoxCodec_currentIndexChanged( presetList.at(currentItem).currentCodecProfile );
-    ui->comboBoxOption->setCurrentIndex( presetList.at(currentItem).currentCodecOption );
-    ui->comboBoxDebayer->setCurrentIndex( presetList.at(currentItem).debayerMode );
-    ui->checkBoxResize->setChecked( presetList.at(currentItem).resize );
-    on_checkBoxResize_toggled( presetList.at(currentItem).resize );
-    ui->spinBoxWidth->setValue( presetList.at(currentItem).resizeWidth );
-    ui->spinBoxHeight->setValue( presetList.at(currentItem).resizeHeight );
-    ui->checkBoxFpsOverride->setChecked( presetList.at(currentItem).fpsOverride );
-    on_checkBoxFpsOverride_toggled( presetList.at(currentItem).fpsOverride );
-    ui->doubleSpinBoxFps->setValue( presetList.at(currentItem).fps );
-    ui->checkBoxExportAudio->setChecked( presetList.at(currentItem).exportAudio );
-    ui->toolButtonLockHeight->setChecked( presetList.at(currentItem).heightLocked );
-    ui->comboBoxSmoothing->setCurrentIndex( presetList.at(currentItem).smooth );
-    //... presetList.at(currentItem).scaleAlgo ... //not used
-    ui->checkBoxHdrBlending->setChecked( presetList.at(currentItem).hdrBlending );
-}
-
-//React also on arrow buttons
-void ExportSettingsDialog::on_listWidget_currentItemChanged(QListWidgetItem *current, QListWidgetItem *previous)
-{
-    if( m_blockOnce )
+    const QString name = item->text().trimmed().isEmpty() ? presetList.at( currentItem ).name : item->text().trimmed();
+    if( item->text() != name )
     {
-        m_blockOnce = false;
-        return;
+        const QSignalBlocker blocker( ui->listWidget );
+        item->setText( name );
     }
-    if( current == previous ) return;
-    on_listWidget_itemClicked( current );
+    presetList[currentItem].name = name;
+    writeExportPresets( presetList );
+}
+
+//Apply the selected export preset
+void ExportSettingsDialog::applyPreset( int row )
+{
+    const QList<ExportPreset> presetList = readExportPresets();
+    if( row < 0 || row >= presetList.count() ) return;
+
+    const ExportPreset &preset = presetList.at( row );
+    m_applyingPreset = true;
+    {
+        const QSignalBlocker codecBlock( ui->comboBoxCodec );
+        const QSignalBlocker optionBlock( ui->comboBoxOption );
+        const QSignalBlocker debayerBlock( ui->comboBoxDebayer );
+        const QSignalBlocker resizeBlock( ui->checkBoxResize );
+        const QSignalBlocker widthBlock( ui->spinBoxWidth );
+        const QSignalBlocker heightBlock( ui->spinBoxHeight );
+        const QSignalBlocker fpsBlock( ui->checkBoxFpsOverride );
+        const QSignalBlocker fpsValueBlock( ui->doubleSpinBoxFps );
+        const QSignalBlocker audioBlock( ui->checkBoxExportAudio );
+        const QSignalBlocker lockBlock( ui->toolButtonLockHeight );
+        const QSignalBlocker smoothingBlock( ui->comboBoxSmoothing );
+        const QSignalBlocker hdrBlock( ui->checkBoxHdrBlending );
+
+        ui->comboBoxCodec->setCurrentIndex( qBound( 0, int( preset.currentCodecProfile ), ui->comboBoxCodec->count() - 1 ) );
+        on_comboBoxCodec_currentIndexChanged( ui->comboBoxCodec->currentIndex() );
+        if( ui->comboBoxOption->count() > 0 )
+            ui->comboBoxOption->setCurrentIndex( qBound( 0, int( preset.currentCodecOption ), ui->comboBoxOption->count() - 1 ) );
+        on_comboBoxOption_currentTextChanged( ui->comboBoxOption->currentText() );
+        ui->comboBoxDebayer->setCurrentIndex( qBound( 0, int( preset.debayerMode ), ui->comboBoxDebayer->count() - 1 ) );
+        ui->checkBoxResize->setChecked( preset.resize );
+        ui->spinBoxWidth->setValue( preset.resizeWidth );
+        ui->spinBoxHeight->setValue( preset.resizeHeight );
+        ui->toolButtonLockHeight->setChecked( preset.heightLocked );
+        on_toolButtonLockHeight_toggled( preset.heightLocked );
+        on_checkBoxResize_toggled( preset.resize );
+        ui->checkBoxFpsOverride->setChecked( preset.fpsOverride );
+        ui->doubleSpinBoxFps->setValue( preset.fps );
+        on_checkBoxFpsOverride_toggled( preset.fpsOverride );
+        ui->checkBoxExportAudio->setChecked( preset.exportAudio );
+        ui->comboBoxSmoothing->setCurrentIndex( qBound( 0, int( preset.smooth ), ui->comboBoxSmoothing->count() - 1 ) );
+        on_comboBoxSmoothing_currentIndexChanged( ui->comboBoxSmoothing->currentIndex() );
+        ui->checkBoxHdrBlending->setChecked( preset.hdrBlending );
+        on_checkBoxHdrBlending_toggled( preset.hdrBlending );
+    }
+    m_applyingPreset = false;
+    m_lastAppliedPresetRow = row;
+}
+
+void ExportSettingsDialog::populatePresetList( int selectedRow )
+{
+    const QList<ExportPreset> presetList = readExportPresets();
+    int rowToApply = -1;
+    m_lastAppliedPresetRow = -1;
+    {
+        const QSignalBlocker blocker( ui->listWidget );
+        ui->listWidget->clear();
+        for( const ExportPreset &preset : presetList )
+        {
+            QListWidgetItem *item = new QListWidgetItem( preset.name );
+            item->setFlags( item->flags() | Qt::ItemIsEditable );
+            ui->listWidget->addItem( item );
+        }
+        if( !presetList.isEmpty() )
+        {
+            const int rowToSelect = qBound( 0, selectedRow < 0 ? 0 : selectedRow, presetList.count() - 1 );
+            ui->listWidget->setCurrentRow( rowToSelect );
+            if( selectedRow >= 0 ) rowToApply = rowToSelect;
+        }
+        updatePresetButtons();
+    }
+    if( rowToApply >= 0 ) applyPreset( rowToApply );
+}
+
+void ExportSettingsDialog::updatePresetButtons()
+{
+    ui->toolButtonDeletePreset->setEnabled( ui->listWidget->currentRow() >= 0 );
+}
+
+void ExportSettingsDialog::on_listWidget_itemClicked( QListWidgetItem *item )
+{
+    if( !item ) return;
+    const int row = ui->listWidget->row( item );
+    if( row != m_lastAppliedPresetRow ) applyPreset( row );
+}
+
+void ExportSettingsDialog::on_listWidget_currentItemChanged( QListWidgetItem *current, QListWidgetItem *previous )
+{
+    Q_UNUSED( previous );
+    updatePresetButtons();
+    if( current ) applyPreset( ui->listWidget->row( current ) );
 }

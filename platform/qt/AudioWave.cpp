@@ -40,7 +40,7 @@ AudioWave::~AudioWave()
 //Make a image of the audio track - as mono, mirror negative part to positive part
 QImage AudioWave::getMonoWave(int16_t *pAudioTrack, uint64_t audioSize, uint16_t width, int pixelRatio)
 {
-    if( width == 0 ) return *m_pAudioWave;
+    if( width == 0 || pixelRatio < 1 || width > UINT16_MAX / pixelRatio ) return *m_pAudioWave;
     delete m_pAudioWave;
 
     width *= pixelRatio;
@@ -81,6 +81,7 @@ QImage AudioWave::getMonoWave(int16_t *pAudioTrack, uint64_t audioSize, uint16_t
         }
 
         //Some funny math to make it nice at max height of 32 pixel
+        if( !y ) continue;
         y = ( 100.0 * log( y ) + y / 10.0 ) / 116 * pixelRatio;
         //And make it safe
         if( y > ( ( 32  * pixelRatio ) - 1 ) ) y = ( 32  * pixelRatio ) - 1;

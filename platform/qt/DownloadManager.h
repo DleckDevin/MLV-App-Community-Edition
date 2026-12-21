@@ -59,11 +59,13 @@ class DownloadManager : public QObject
     Q_OBJECT
     QNetworkAccessManager manager;
     QList<QNetworkReply *> currentDownloads;
-    bool m_downloadSucess;
+    bool m_downloadSuccess;
+
+    static bool isTrustedUrl(const QUrl &url);
 
 public:
     DownloadManager();
-    void doDownload(const QUrl &url);
+    void doDownload(const QUrl &url, const QString &destinationDirectory = QString());
     QString saveFileName(const QUrl &url);
     bool saveToDisk(const QString &filename, QIODevice *data);
     bool isDownloadReady();

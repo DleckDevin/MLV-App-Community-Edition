@@ -59,9 +59,9 @@ QImage Histogram::getHistogramFromImg( QImage *img )
     m_pHistogram->fill( Qt::black );
     for( uint16_t x = 0; x <= 255; x++ )
     {
-        tableR[x] = tableR[x] * HEIGHT / highestVal;
-        tableG[x] = tableG[x] * HEIGHT / highestVal;
-        tableB[x] = tableB[x] * HEIGHT / highestVal;
+        tableR[x] = uint64_t( std::min( tableR[x], highestVal ) ) * HEIGHT / highestVal;
+        tableG[x] = uint64_t( std::min( tableG[x], highestVal ) ) * HEIGHT / highestVal;
+        tableB[x] = uint64_t( std::min( tableB[x], highestVal ) ) * HEIGHT / highestVal;
 
         //"Real" points
         for( uint8_t y = 0; y < HEIGHT; y++ )
@@ -74,7 +74,7 @@ QImage Histogram::getHistogramFromImg( QImage *img )
         }
 
         //Interpolation
-        if( x < 255 )
+        if( x > 0 )
         {
             for( uint8_t y = 0; y < HEIGHT; y++ )
             {
@@ -121,9 +121,9 @@ QImage Histogram::getHistogramFromRaw( uint8_t *raw, uint16_t width, uint16_t he
     // --- Normalize ---
     for (int x = 0; x < 256; ++x)
     {
-        tableR[x] = tableR[x] * HEIGHT / highestVal;
-        tableG[x] = tableG[x] * HEIGHT / highestVal;
-        tableB[x] = tableB[x] * HEIGHT / highestVal;
+        tableR[x] = uint64_t( std::min( tableR[x], highestVal ) ) * HEIGHT / highestVal;
+        tableG[x] = uint64_t( std::min( tableG[x], highestVal ) ) * HEIGHT / highestVal;
+        tableB[x] = uint64_t( std::min( tableB[x], highestVal ) ) * HEIGHT / highestVal;
     }
 
     // --- Clear ---

@@ -6,7 +6,13 @@
 
 #define getMlvRawCacheLimitMegaBytes(video) (video)->cache_limit_mb
 #define getMlvRawCacheLimitFrames(video) (video)->cache_limit_frames
-#define isMlvObjectCaching(video) (video)->cache_thread_count
+static inline int isMlvObjectCaching(mlvObject_t *video)
+{
+    pthread_mutex_lock(&video->g_mutexFind);
+    int workers = video->cache_thread_count;
+    pthread_mutex_unlock(&video->g_mutexFind);
+    return workers;
+}
 /* And here's an UNUSED (at this moment) macrofuntion - ignored */
 #define setMlvCacheStartFrame(video, startFrame) (video)->cache_start_frame = (startFrame)
 

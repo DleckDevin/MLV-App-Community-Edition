@@ -70,6 +70,7 @@ QImage WaveFormMonitor::getWaveFormMonitorFromRaw(uint8_t *m_pRawImage, uint16_t
 //Make Parade from Raw Image (8bit R, 8bit G, 8bit B,...)
 QImage WaveFormMonitor::getParadeFromRaw(uint8_t *m_pRawImage, uint16_t width, uint16_t height)
 {
+    m_pWaveForm->fill( Qt::black );
     double factor = 10.0; //Intensity Factor, maybe make it a parameter one day...
 
     uint32_t tableR[256] = {0};

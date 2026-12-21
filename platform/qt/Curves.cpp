@@ -6,6 +6,8 @@
  */
 
 #include "Curves.h"
+#include "CurvePoints.h"
+#include "QtCompat.h"
 #include <QPainter>
 #include <QDebug>
 #include <QMouseEvent>
@@ -159,29 +161,12 @@ void Curves::resetCurrentLine()
 //Load configuration string to settings
 void Curves::setConfiguration(QString config)
 {
-    //qDebug() << "Load gradation curve:" << config;
-    for( int i = 0; i < 4; i++ )
-    {
-        if( config.size() <= 0 ) return;
-        QVector<QPointF> *line;
-        if( i == 0 ) line = &m_whiteLine;
-        else if( i == 1 ) line = &m_redLine;
-        else if( i == 2 ) line = &m_greenLine;
-        else line = &m_blueLine;
-
-        line->clear();
-        while( config.size() > 0 && !config.startsWith( "?" ) )
-        {
-            QString val = config.left( config.indexOf( ";" ) );
-            config.remove( 0, config.indexOf( ";" )+1 );
-            float valueX = val.toFloat();
-            val = config.left( config.indexOf( ";" ) );
-            config.remove( 0, config.indexOf( ";" )+1 );
-            float valueY = val.toFloat();
-            line->append( QPointF( valueX, valueY ) );
-        }
-        config.remove( 0, 1 ); //remove "?"
-    }
+    QVector<QPointF> lines[4];
+    if( !parseGradationCurves( config, lines ) ) return;
+    m_whiteLine.swap( lines[0] );
+    m_redLine.swap( lines[1] );
+    m_greenLine.swap( lines[2] );
+    m_blueLine.swap( lines[3] );
     m_LoadAll = true;
     paintElement();
     m_LoadAll = false;
@@ -220,18 +205,19 @@ QString Curves::configuration()
 void Curves::mousePressEvent(QMouseEvent *mouse)
 {
     QVector<QPointF> *line = getActiveLinePointer();
+    const QPointF position = mouseEventPosition( mouse );
 
-    if( ( mouse->localPos().x() ) < line->at(0).x() / 2 * (float)SIZEW+10
-     && ( mouse->localPos().x() ) > line->at(0).x() / 2 * (float)SIZEW-10
-     && ( HALFSIZEH-mouse->localPos().y() ) < (line->at(0).y() / 2 * (float)SIZEH+10)
-     && ( HALFSIZEH-mouse->localPos().y() ) > (line->at(0).y() / 2 * (float)SIZEH-10) )
+    if( position.x() < line->at(0).x() / 2 * (float)SIZEW+10
+     && position.x() > line->at(0).x() / 2 * (float)SIZEW-10
+     && HALFSIZEH-position.y() < (line->at(0).y() / 2 * (float)SIZEH+10)
+     && HALFSIZEH-position.y() > (line->at(0).y() / 2 * (float)SIZEH-10) )
     {
         m_firstPoint = true;
     }
-    else if( ( mouse->localPos().x() ) < line->at(line->count()-1).x() / 2 * (float)SIZEW+10
-     && ( mouse->localPos().x() ) > line->at(line->count()-1).x() / 2 * (float)SIZEW-10
-     && ( HALFSIZEH-mouse->localPos().y() ) < (line->at(line->count()-1).y() / 2 * (float)SIZEH+10)
-     && ( HALFSIZEH-mouse->localPos().y() ) > (line->at(line->count()-1).y() / 2 * (float)SIZEH-10) )
+    else if( position.x() < line->at(line->count()-1).x() / 2 * (float)SIZEW+10
+     && position.x() > line->at(line->count()-1).x() / 2 * (float)SIZEW-10
+     && HALFSIZEH-position.y() < (line->at(line->count()-1).y() / 2 * (float)SIZEH+10)
+     && HALFSIZEH-position.y() > (line->at(line->count()-1).y() / 2 * (float)SIZEH-10) )
     {
         m_lastPoint = true;
     }
@@ -242,10 +228,10 @@ void Curves::mousePressEvent(QMouseEvent *mouse)
             /*qDebug() << mouse->localPos().x() << mouse->localPos().y()
                      << m_whiteLine.at(i).x() / 2 * (float)SIZE
                      << m_whiteLine.at(i).y() / 2 * (float)SIZE;*/
-            if( ( mouse->localPos().x() ) < line->at(i).x() / 2 * (float)SIZEW+10
-             && ( mouse->localPos().x() ) > line->at(i).x() / 2 * (float)SIZEW-10
-             && ( HALFSIZEH-mouse->localPos().y() ) < (line->at(i).y() / 2 * (float)SIZEH+10)
-             && ( HALFSIZEH-mouse->localPos().y() ) > (line->at(i).y() / 2 * (float)SIZEH-10) )
+            if( position.x() < line->at(i).x() / 2 * (float)SIZEW+10
+             && position.x() > line->at(i).x() / 2 * (float)SIZEW-10
+             && HALFSIZEH-position.y() < (line->at(i).y() / 2 * (float)SIZEH+10)
+             && HALFSIZEH-position.y() > (line->at(i).y() / 2 * (float)SIZEH-10) )
             {
                 line->removeAt( i );
                 break;
@@ -260,12 +246,13 @@ void Curves::mousePressEvent(QMouseEvent *mouse)
 void Curves::mouseDoubleClickEvent(QMouseEvent *mouse)
 {
     QVector<QPointF> *line = getActiveLinePointer();
+    const QPointF position = mouseEventPosition( mouse );
     for( int i = 1; i < line->count()-1; i++ )
     {
-        if( ( mouse->localPos().x() ) < line->at(i).x() / 2 * (float)SIZEW+10
-         && ( mouse->localPos().x() ) > line->at(i).x() / 2 * (float)SIZEW-10
-         && ( HALFSIZEH-mouse->localPos().y() ) < (line->at(i).y() / 2 * (float)SIZEH+10)
-         && ( HALFSIZEH-mouse->localPos().y() ) > (line->at(i).y() / 2 * (float)SIZEH-10) )
+        if( position.x() < line->at(i).x() / 2 * (float)SIZEW+10
+         && position.x() > line->at(i).x() / 2 * (float)SIZEW-10
+         && HALFSIZEH-position.y() < (line->at(i).y() / 2 * (float)SIZEH+10)
+         && HALFSIZEH-position.y() > (line->at(i).y() / 2 * (float)SIZEH-10) )
         {
             line->removeAt( i );
             paintElement();
@@ -277,7 +264,8 @@ void Curves::mouseDoubleClickEvent(QMouseEvent *mouse)
 //Mouse released -> deselect point
 void Curves::mouseReleaseEvent(QMouseEvent *mouse)
 {
-    movePoint( mouse->localPos().x(), mouse->localPos().y(), false );
+    const QPointF position = mouseEventPosition( mouse );
+    movePoint( position.x(), position.y(), false );
     m_pointSelected = false;
     m_firstPoint = false;
     m_lastPoint = false;
@@ -286,7 +274,8 @@ void Curves::mouseReleaseEvent(QMouseEvent *mouse)
 //Mouse moved -> move marker
 void Curves::mouseMoveEvent(QMouseEvent *mouse)
 {
-    movePoint( mouse->localPos().x(), mouse->localPos().y(), true );
+    const QPointF position = mouseEventPosition( mouse );
+    movePoint( position.x(), position.y(), true );
 }
 
 //Resize element

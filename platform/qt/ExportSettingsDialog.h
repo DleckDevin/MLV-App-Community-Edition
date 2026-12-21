@@ -169,13 +169,17 @@ private slots:
     void on_toolButtonDeletePreset_clicked();
     void on_listWidget_itemChanged(QListWidgetItem *item);
     void on_listWidget_itemClicked(QListWidgetItem *item);
-
     void on_listWidget_currentItemChanged(QListWidgetItem *current, QListWidgetItem *previous);
 
 private:
+    void applyPreset( int row );
+    void populatePresetList( int selectedRow = -1 );
+    void updatePresetButtons();
+
     Ui::ExportSettingsDialog *ui;
     Scripting *m_pScripting;
-    bool m_blockOnce;
+    bool m_applyingPreset;
+    int m_lastAppliedPresetRow;
 };
 
 #endif // EXPORTSETTINGSDIALOG_H

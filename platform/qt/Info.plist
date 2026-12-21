@@ -72,16 +72,24 @@
     </array>
     <key>CFBundleExecutable</key>
     <string>MLV App</string>
+    <key>CFBundleName</key>
+    <string>MLV App</string>
+    <key>CFBundleDisplayName</key>
+    <string>MLV App</string>
     <key>CFBundleIconFile</key>
     <string>MLVAPP.icns</string>
     <key>CFBundleIdentifier</key>
-    <string>magiclantern.MLV App</string>
+    <string>org.magiclantern.mlvapp</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleSignature</key>
     <string>????</string>
     <key>CFBundleShortVersionString</key>
     <string>@SHORT_VERSION@</string>
+    <key>CFBundleVersion</key>
+    <string>@FULL_VERSION@</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 </dict>

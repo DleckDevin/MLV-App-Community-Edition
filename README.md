@@ -1,156 +1,126 @@
-# MLV App
-What is MLV App? Lightroom, but for Magic Lantern MLV Video (and open source and cross platform)
+# MLV App Community Edition
 
-[![Lates Release](https://img.shields.io/github/v/release/ilia3101/MLV-App)](https://github.com/ilia3101/MLV-App/releases)
+[![Linux release](https://img.shields.io/github/v/release/DleckDevin/MLV-App-Community-Edition?display_name=tag&sort=semver&label=latest%20Linux%20release)](https://github.com/DleckDevin/MLV-App-Community-Edition/releases)
+[![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
+[![Based on MLV App](https://img.shields.io/badge/based%20on-MLV%20App-6f42c1)](https://github.com/ilia3101/MLV-App)
 
-[![Qt&5](https://img.shields.io/badge/Qt-5-brightgreen)](https://doc.qt.io/qt-5/)
-[![Qt&6](https://img.shields.io/badge/Qt-6-brightgreen)](https://doc.qt.io/qt-6/)
+**MLV App Community Edition (MLV App CE)** is an independent, community-maintained fork of [MLV App](https://github.com/ilia3101/MLV-App) for viewing, processing, and exporting Magic Lantern MLV and MCRAW footage. It keeps the familiar Qt workflow while improving build reliability, export throughput, diagnostics, scripting, and maintainability.
 
-[![Commit Activity](https://img.shields.io/github/commit-activity/m/ilia3101/MLV-App)](https://github.com/ilia3101/MLV-App/pulse)
-[![Last Commit](https://img.shields.io/github/last-commit/ilia3101/MLV-App)](https://github.com/ilia3101/MLV-App/pulse)
-[![Contributors](https://img.shields.io/github/contributors/ilia3101/MLV-App)](https://github.com/ilia3101/MLV-App/graphs/contributors)
+> **Important:** This is **not an official upstream MLV App release** and is not affiliated with Magic Lantern or the upstream maintainer. Use the CE release page and issue tracker for CE binaries and CE-specific problems. Upstream remains the authoritative project for the original application.
 
-[![Open Issues](https://img.shields.io/github/issues/ilia3101/MLV-App)](https://github.com/ilia3101/MLV-App/issues)
-[![Closed Issues](https://img.shields.io/github/issues-closed/ilia3101/MLV-App)](https://github.com/ilia3101/MLV-App/issues?q=is%3Aissue+is%3Aclosed)
+The application itself continues to use the compatible `MLV App` settings and file formats. Processing behavior around focus-pixel maps, dead/bad-pixel correction, stripes, Dual ISO, demosaic, and intentional exposure handling is preserved unless a release note explicitly says otherwise. See [release notes and policy](RELEASE.md) and [third-party notices](THIRD_PARTY_NOTICES.md) before redistributing a build.
 
-[![Open PRs](https://img.shields.io/github/issues-pr/ilia3101/MLV-App)](https://github.com/ilia3101/MLV-App/pulls)
-[![Closed PRs](https://img.shields.io/github/issues-pr-closed/ilia3101/MLV-App)](https://github.com/ilia3101/MLV-App/pulls?q=is%3Apr+is%3Aclosed)
+## Start here
 
-![MLV App](https://user-images.githubusercontent.com/30245296/168381368-31cf5666-ea2d-4efa-b21f-2f3a5ac456ce.png)
+- **Using a release:** download a build from [CE Releases](https://github.com/DleckDevin/MLV-App-Community-Edition/releases), unpack it completely, and launch the application from the unpacked directory. Keep the bundled `ffmpeg` and `raw2mlv` files beside the application when the package includes them.
+- **Building from source:** follow [Building MLV App](docs/BUILDING.md). The normal build is the Qt application in `platform/qt/`; the Cocoa application is legacy and not recommended.
+- **Using the application:** follow the workflow below, then see [Troubleshooting](docs/TROUBLESHOOTING.md) for common failures.
+- **Contributing:** read [Developer onboarding](docs/DEVELOPING.md) before changing code or preparing a pull request.
+- **Maintaining a fork or release:** use [Release checklist](docs/RELEASING.md).
 
-## Useful links
-- [Find the latest official releases here](https://mlv.app). Download, unpack and start
-- Find debian packages [here](http://sid.ethz.ch/debian/mlv-app/) (thanks to @alexmyczko)
-- Find Arch Linux image [here](https://aur.archlinux.org/packages/mlv.app/) (thanks to davvore33)
-- Find NixOS package [here](https://search.nixos.org/packages?show=mlv-app)
-- Ask questions on the [Magic Lantern forum thread](https://www.magiclantern.fm/forum/index.php?topic=20025.0)
-- Report bugs on the [issues page](https://github.com/ilia3101/MLV-App/issues)
-- A user manual can be found [here](https://github.com/ilia3101/MLV-App/wiki) and in-app
-- A nice tutorial video with subtitles can be found [here](https://www.youtube.com/watch?v=X17jzHjuHOo) in Russian and [here](https://www.youtube.com/watch?v=-mmnG5uBJok) in English (thanks to Maksim Danilov)
+## Quick start
 
-## Features :collision:
-- Import MLV files
-- Support for spanned mlv (.m00, .m01, ...)
-- Support for lossless mlv
-- Support for any bit depth (…, 10, 12, 14bit)
-- Demosaic algorithms: None, Simple (fastest), AHD, multithreaded bilinear and AMaZE; and highly optimized LMMSE, DCB, RCD and IGV offered by [librtprocess](https://github.com/CarVac/librtprocess)
-- Processing with many parameters (exposure, contrast, white balance, clarity, vibrance, saturation, dark & light adjustments, highlights & shadows, gradation curves, sharpen, hue vs. hue/saturation/luminance curves, toning, …)
-- Processing filters for film emulation powered by neural networks :ghost:
-- Processing in sRGB or several LOG
-- RAW corrections (fix focus & bad pixels, chroma smoothing, pattern noise, vertical stripes, adjust RAW black & white level)
-- Autodetection for focus pixels and vertical stretching
-- MLV darkframe subtraction (with external / internal darkframe)
-- Support for dual ISO
-- Support for HDR (blending on ffmpeg export)
-- Whitebalance picker
-- Show clip information
-- Analysis: histogram (including markers for under-/overexposed), waveform monitor, RGB parade, vector scope
-- Session: open, import to, delete from, save, copy receipt, paste receipt (also batch paste), reset receipt, receipt file import & export, preview pictures for all clips
-- Video playback in 2 modes: show each frame or drop frame mode (a kind of realtime playback which shows as many frames your computer can render)
-- Audio playback in video drop frame mode
-- Loop playback
-- Show next frame, previous frame and scroll though timeline
-- Label for timecode and duration of edited clip
-- Auto load white balance, if MLV was filmed at sunny, shade, cloudy, thungsten, fluorescent, flash or kelvin
-- 1D/3D LUT (.cube) support
-- Single frame (3x)8bit PNG and Cinema DNG (compressed/lossless) export
-- Clip export via ffmpeg 10bit ProRes 422 (Proxy, LT, Standard, HQ), ProRes 4444, RAW AVI, 8bit H.264 and 8/10/12bit H.265, 16bit TIFF sequence, DNxHD, DNxHR, JPEG2000, MotionJPEG, 10/12/16bit HuffYUV 4:4:4, 10bit 4:2:2 & 12bit 4:4:4 CineForm, VP9; all with or without audio
-- macOS only: Clip export via Apple AVFoundation 12bit ProRes 422, ProRes 4444 and 8bit H.264, all with or without audio
-- Clip export to (10/12/14/16bit for Dual ISO) Cinema DNG files (with default or Davinci Resolve naming). Exporting modes: uncompressed, lossless and fast pass (in the last one no RAW correction, processing or decompressing/compressing is done, raw data copied as is from MLV to DNG uncompressed or lossless).
-- MLV export (fast pass, compressed, averaged frame (for darkframe creation), extract internal darkframe)
-- Audio only export
-- Clip trimming support (Cut In and Cut Out) for any export mode (ffmpeg, AVFoundation, cDNG, MLV) including audio syncing with correct timecode.
-- Frame rate override for export and playback
-- Aspect Ratio: stretch width (1.33x, 1.5x, 1.75x, 1.8x, 2.0x) and height (0.3x, 1.67x, 3.0x, 5.0x auto detected for latest MLVs) for playback and export per clip in session. Manually changed AR is inserted to exported cDNG header.
-- Upside down transformation
-- Resize frame resolution for (batch) export using [AVIR](https://github.com/avaneev/avir) resizing algorithm
-- Clip batch export
-- Smooth artifacts filter (minimizes moiree) for all ffmpeg export codecs, realized by ffmpeg filter combination
-- 2D median denoiser (don't expect wonders!)
-- Recursive bilateral filter (works as denoiser) with Luminance, Chroma and Range parameter
-- Vignette effect / correction with variable shape and chromatic abberation correction
-- Post export scripting on macOS (thx @dannephoto)
-- Zoom: fit to screen, 100% and free zoom, scroll through picture
-- Zebras
-- Create and load MAPP files (this files include all required information from the original MLV, plus video and audio frame index. If .MAPP file already created, importing is lot faster especially on slower HDD)
-- FCPXML Import Assistant: helps importing the MLV files, which were used as proxy in a NLE project
-- FCPXML Selection Assistant: helps selecting the MLV files, which were or were not used as proxy in a NLE project
-- Update checker
+### 1. Launch
 
-## Compiling :collision:
-#### Qt App macOS (Intel based)
-- install XCode depending on your OSX, or llvm via brew for multithreading
-- install Qt5 (5.6 .. 5.15.2) or Qt6 (6.4 or later)
-- open `platform/qt/MLVApp.pro` in QtCreator
-- Build and Start
+The executable name depends on the platform:
 
-#### Qt App macOS (Apple Silicon based, with Qt5)
-- install command line tools (SDK 11.3 is known to work)
-- install brew `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`
-- install dependencies `brew install pcre2 harfbuzz freetype`
-- install compiler `brew install llvm@11`, add entries to PATH as written in terminal output
-- install QtCreator `brew install --cask qt-creator`
-- clone qt sources `git clone git://code.qt.io/qt/qt5.git` and `cd qt5` and `git checkout 5.15` and `./init-repository`
-- build qt `cd ..` and `mkdir qt5-5.15-macOS-release` and `cd qt5-5.15-macOS-release` and `../qt5/configure -release -prefix ./qtbase -nomake examples -nomake tests QMAKE_APPLE_DEVICE_ARCHS=arm64 -opensource -confirm-license' and 'make -j15`
-- configure QtCreator build kit with installed llvm@11 and compiled qt
-- open `platform/qt/MLVApp.pro` in QtCreator
-- uncomment section for Apple Silicon in `MLVApp.pro`
-- Build and Start
-- OR download and doubleclick easy-to-use [compiler app](https://bitbucket.org/Dannephoto/mlv_app_compiler-git/downloads/mlv_app_compiler_arm64.dmg) from @dannephoto
+| Platform | Qt build output | Typical packaged entry point |
+| --- | --- | --- |
+| Linux | `mlvapp` | AppImage or `mlvapp` in the unpacked directory |
+| Windows | `MLVApp.exe` | `MLVApp.exe` |
+| macOS | `MLV App.app` | `MLV App.app` |
 
-#### Qt App macOS (Apple Silicon based, with Qt6)
-- same as Qt App macOS (Intel based)
+Do not move the executable away from its package after unpacking. FFmpeg is required for most video exports, and `raw2mlv` is required for the optional RAW-image transcode workflow.
 
-#### Qt App Windows
-- install Qt5 (Win32: 5.6 .. 5.15.2, Win64: 5.13.2 .. 5.15.2) or Qt6 (6.5 or later) with MinGW32/64 compiler
-- unpack ffmpegWin.zip in `platform/qt/FFmpeg` (and copy it later into build directory)
-- open `platform/qt/MLVApp.pro` in QtCreator
-- Build and Start
+### 2. Import footage
 
-#### Qt App Linux (generally)
-- install Qt5 (5.6 .. 5.15.2) or Qt6 (6.4 or later), ffmpeg (we use v3.3.2) and other needed packages. We install this in the github Linux runner:
-  ```
-  sudo apt-get install --no-install-recommends make g++ qt5-qmake qtbase5-dev qtmultimedia5-dev libqt5multimedia5 libqt5multimedia5-plugins libqt5opengl5-dev libqt5designer5 libqt5svg5-dev libfuse2 libxkbcommon-x11-0 appstream
-  ```
-- `cd platform/qt/`
-- `qmake MLVApp.pro` or equivalent (depending on distro and version and...)
-- `make -j$(nproc)`
-- `./mlvapp` and have fun
+1. Start a session with `File > New Session`, or use the current session.
+2. Choose `File > Import MLV`.
+3. Select one or more `.mlv` or `.mcraw` files. Keep any spanned-clip sidecar files in the same directory as the main clip.
+4. Select a clip in the session list to make it active. Use `File > Clip Information` to inspect the source metadata.
 
-A detailed guide for compiling MLV-App on Linux can be found [here](https://sternenkarten.com/tutorial-englisch/) (thanks to @seescho).
+For a clip already referenced by an FCPXML project, use `File > FCPXML Import Assistant` or `File > FCPXML Selection Assistant`. The optional `File > Transcode and Import` action is only shown when a usable `raw2mlv` executable is available.
 
-#### Cocoa App (very very deprecated)
-```
-git clone https://github.com/ilia3101/MLV-App.git
-cd MLV-App/platform/cocoa
-make app -j4
+### 3. Edit and preview
+
+- Show the controls with `View > Show Edit Area`.
+- Adjust RAW correction, white balance, exposure, processing profile, curves, LUTs, denoising, and other available controls for the active clip.
+- Use `Edit > Copy Receipt` and `Edit > Paste Receipt` to reuse adjustments. `Edit > Reset Receipt` restores the active clip's receipt; `Edit > Use Default Receipt` applies the default.
+- Use `Playback > Play`, `Next Frame`, `Previous Frame`, `Loop`, and `Drop Frame Mode` to review the clip. The timeline slider can be used to jump to a frame.
+- Choose a faster debayer under `Playback > Debayer for Playback` when interactive playback is slow. The `AMaZE Cached` option trades memory and cache time for smoother high-quality playback.
+- Enable scopes and overlays from `View`, including `Show Histogram`, `Show Waveform Monitor`, `Show Parade`, `Show Vector Scope`, and `Show Zebras`.
+
+### 4. Export
+
+1. Select one or more clips in the session list.
+2. Choose `File > Export Settings` and select the codec, option, debayer mode, resize, frame-rate override, audio, and other available settings.
+3. Choose `File > Export Selected Clips`, select a new destination, and wait for the export to finish.
+4. For a still image, choose `File > Export Current Frame` instead.
+
+Export settings are platform-dependent. FFmpeg-backed exports use the `ffmpeg` executable described in [Building MLV App](docs/BUILDING.md); macOS can also expose the AVFoundation export path. Exporting never replaces a file silently. If the destination cannot be safely replaced, choose a different output path.
+
+
+### 5. Scripting and automation
+
+Post-export scripts are `.command` files stored beside the application executable. The GUI preserves a valid selection when scripts are rescanned and launches scripts from the script directory. Existing scripts can continue to read compatibility context files in `/tmp/mlvapp_path`.
+
+For isolated or headless automation, the executable provides a scripting-only command path without constructing the main window:
+
+```text
+mlvapp --list-scripts [--script-dir DIRECTORY] [--json]
+mlvapp --install-script FILE [--script-dir DIRECTORY] [--json]
+mlvapp --run-script NAME [--script-dir DIRECTORY] [--context-dir DIRECTORY]
+       [--output-dir DIRECTORY] [--mlv FILE ...]
+       [--tiff-fps FPS --tiff-folder DIRECTORY] [--json]
 ```
 
-## Install MLVApp on mobile systems
-#### Android (via Wine)
-- install winlator app
-- install Win64 MLVApp release version into winlator app
+`--run-script` launches a post-export script; it does not decode or export MLV files. A successful launch means the detached shell process started, not that the script later completed successfully. Use a unique `--context-dir` for concurrent jobs; it is also exported as `MLVAPP_SCRIPT_CONTEXT`. Invalid script names and indexes return deterministic errors, and context files are written atomically.
 
-## The Code
-All the MLV stuff is in src/mlv
+### 6. Save work
 
-Image processing is in src/processing
+- Use `File > Save Session` or `File > Save Session as...` to save the session metadata and clip references.
+- Keep the session file and source media in a stable layout. Sessions store clip paths and may need relinking if the media is moved.
+- Use `File > Save Session Metadata` when a CSV summary is useful.
+- Use `Edit > Export Receipt` to save adjustments as a `.marxml` receipt and `Edit > Import Receipt` to load one later.
 
-Other stuff also in src/...
+## Releases and support
 
-Platform specific/GUI things in platform/...
+### MLV App CE
 
-#### A note about code style
-You may notice a strange mixture of these styles:
-1. `thisNameStyle`
-2. `this_name_style`
+- **Downloads:** [CE Releases](https://github.com/DleckDevin/MLV-App-Community-Edition/releases) — Linux Qt6 AppImages are the first automated release target.
+- **Issues:** [CE issue tracker](https://github.com/DleckDevin/MLV-App-Community-Edition/issues) — include the CE tag, operating system, Qt major version, source clip type, and export path.
+- **Documentation:** [in-app user manual](platform/qt/help/help.htm), [build guide](docs/BUILDING.md), and [troubleshooting](docs/TROUBLESHOOTING.md).
+- **Automation policy:** tagged `ce-v*` builds publish releases; manual builds create short-retention artifacts; pull requests and ordinary pushes do not consume build minutes.
 
-The rule I have used in the libraries is: public functions use the thisNameStyle, and private functions use this_one.
-Keep it in mind if you're going to be adding something major.
+### Upstream MLV App
 
-#### Contributions & PRs
-Contributions are very welcome! If you'd like to contribute, please create pull requests that are as small as possible—one for each individual feature. This makes reviewing and testing easier and faster.
+- [Upstream releases](https://github.com/ilia3101/MLV-App/releases) and [MLV App](https://mlv.app)
+- [Upstream wiki](https://github.com/ilia3101/MLV-App/wiki)
+- [Upstream issue tracker](https://github.com/ilia3101/MLV-App/issues)
+- [Magic Lantern forum thread](https://www.magiclantern.fm/forum/index.php?topic=20025.0)
 
-### Thanks for reading README.md
+Do not assume CE and upstream binaries are interchangeable. The CE updater checks the CE release feed, while focus-pixel-map data remains sourced from the upstream repository for compatibility and provenance.
 
-:frog:
+## Project capabilities
+
+The Qt application currently includes:
+
+- MLV, spanned MLV, and MCRAW import, sessions, receipts, MAPP files, FCPXML assistants, and clip metadata inspection.
+- RAW correction, dual-ISO handling, dark-frame subtraction, focus and bad-pixel tools, debayer selection, LUTs, profiles, curves, denoising, and color controls.
+- Frame-by-frame and drop-frame playback, audio playback, loop playback, timeline navigation, zoom, histogram, waveform, RGB parade, vectorscope, and zebras.
+- FFmpeg-backed video, audio, and image-sequence exports, plus CinemaDNG, MLV, and macOS AVFoundation export paths where the platform build enables them.
+
+The exact options depend on the platform build and the bundled external tools. This README intentionally avoids promising a codec or packaging mode that may not be present in every build.
+
+## Repository map
+
+- `platform/qt/` — primary Qt application, UI files, bundled tools, help, and packaging assets.
+- `src/mlv/` — MLV/MCRAW parsing, frame access, audio, caching, and RAW support.
+- `src/processing/` — image processing, profiles, filters, LUTs, and denoising.
+- `platform/cocoa/` — legacy Cocoa application; use the Qt target for new work.
+- `.github/workflows/` — current Linux, Windows, and macOS build workflows.
+- `pixel_maps/` and `receipts/` — repository data files; do not treat them as a complete media test suite.
+
+## License and attribution
+
+The repository includes the GNU General Public License, version 3, in `LICENSE`. It also contains components with their own notices and license files, including code under `src/mlv/OpenJPH/`, `src/mlv/mcraw/`, `platform/qt/avir/`, `platform/qt/maddy/`, and `src/librtprocess/`. Preserve those notices when redistributing source or binaries. See [Licensing and attribution](docs/RELEASING.md#licensing-and-attribution) before shipping a fork.

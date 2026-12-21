@@ -45,13 +45,13 @@ typedef struct
 
     uint8_t * header_buf;           // pointer to header buffer
     uint16_t * image_buf;           // pointer to image buffer
-    uint16_t * image_buf2;          // pointer to image buffer for temporary decompression
+    size_t image_capacity;
     uint16_t * image_buf_unpacked;  // pointer to bit packed image buffer
 
 } dngObject_t;
 
 /* routines to unpack, pack, decompress or compress raw data */
-void dng_unpack_image_bits(uint16_t * input_buffer, uint16_t * output_buffer, int width, int height, uint32_t bpp);
+void dng_unpack_image_bits(uint16_t * output_buffer, uint16_t * input_buffer, int width, int height, uint32_t bpp);
 void dng_pack_image_bits(uint16_t * input_buffer, uint16_t * output_buffer, int width, int height, uint32_t bpp, int big_endian);
 int dng_compress_image(uint16_t * output_buffer, uint16_t * input_buffer, size_t * output_buffer_size, int width, int height, uint32_t bpp);
 int dng_decompress_image(uint16_t * output_buffer, uint16_t * input_buffer, size_t input_buffer_size, int width, int height, uint32_t bpp);

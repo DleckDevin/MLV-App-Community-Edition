@@ -7,6 +7,9 @@
         <file>IMG/Grey-Ball-icon.png</file>
         <file>IMG/PixelSelector.png</file>
         <file>IMG/DummyTrans.png</file>
+        <file alias="IMG/histogram.png">IMG/Histogram.png</file>
+        <file alias="IMG/TransDummy.png">IMG/DummyTrans.png</file>
+        <file alias="IMG/fileopen.png">RetinaIMG/Movie-icon.png</file>
     </qresource>
     <qresource prefix="/RetinaIMG">
         <file>RetinaIMG/Export-To-File-icon.png</file>

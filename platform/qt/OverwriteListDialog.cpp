@@ -6,6 +6,7 @@
  */
 
 #include "OverwriteListDialog.h"
+#include "ui_OverwriteListDialog.h"
 
 OverwriteListDialog::OverwriteListDialog(QWidget *parent) :
     QDialog(parent),
@@ -19,18 +20,24 @@ OverwriteListDialog::~OverwriteListDialog()
     delete ui;
 }
 
+void OverwriteListDialog::setFilesToOverwrite(const QStringList &files)
+{
+    ui->listWidget->clear();
+    ui->listWidget->addItems( files );
+}
+
 void OverwriteListDialog::on_pushButtonAbort_clicked()
 {
-    this->done( 0 );
+    done( Aborted );
 }
 
 void OverwriteListDialog::on_pushButtonOverwrite_clicked()
 {
-    this->done( 1 );
+    done( Overwrite );
 }
 
 void OverwriteListDialog::on_pushButtonSkip_clicked()
 {
-    this->done( 2 );
+    done( Skip );
 }
 

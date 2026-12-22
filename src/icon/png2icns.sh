@@ -1,23 +1,62 @@
 #!/bin/sh
 
-# Make a macOS .icns file by running $ ./make_icns.sh icon.png icon.icns
-# You may need to do $ chmod u+x make_icns.sh for it to work
-# This script is Mac only :(
+set -eu
 
-# Make iconset
-mkdir icon.iconset;
+fail()
+{
+    printf '%s: %s\n' "${0##*/}" "$1" >&2
+    exit 1
+}
 
-# Make all sizes. YES, I can't figure out how to do a loop.
-cp $1 icon.iconset/icon_512x512@2x.png; sips -Z 1024 icon.iconset/icon_512x512@2x.png;
-cp $1 icon.iconset/icon_512x512.png; sips -Z 512 icon.iconset/icon_512x512.png; cp icon.iconset/icon_512x512.png icon.iconset/icon_256x256@2x.png;
-cp $1 icon.iconset/icon_256x256.png; sips -Z 256 icon.iconset/icon_256x256.png; cp icon.iconset/icon_256x256.png icon.iconset/icon_128x128@2x.png;
-cp $1 icon.iconset/icon_128x128.png; sips -Z 128 icon.iconset/icon_128x128.png;
-cp $1 icon.iconset/icon_64x64.png; sips -Z 64 icon.iconset/icon_64x64.png; cp icon.iconset/icon_64x64.png icon.iconset/icon_32x32@2x.png;
-cp $1 icon.iconset/icon_32x32.png; sips -Z 32 icon.iconset/icon_32x32.png; cp icon.iconset/icon_32x32.png icon.iconset/icon_16x16@2x.png;
-cp $1 icon.iconset/icon_16x16.png; sips -Z 16 icon.iconset/icon_16x16.png;
+usage()
+{
+    printf 'Usage: %s input.png output.icns\n' "${0##*/}" >&2
+    exit 2
+}
 
-# Generate .icns file
-iconutil -c icns icon.iconset -o $2;
+[ "$#" -eq 2 ] || usage
 
-# Remove iconset
-rm -rf icon.iconset;
+input=$1
+output=$2
+[ -f "$input" ] || fail "Input PNG not found: $input"
+command -v sips >/dev/null 2>&1 || fail "sips is required; this script runs on macOS"
+command -v iconutil >/dev/null 2>&1 || fail "iconutil is required; this script runs on macOS"
+
+output_dir=$(dirname "$output")
+[ -d "$output_dir" ] || fail "Output directory not found: $output_dir"
+
+iconset_dir=$(mktemp -d "$output_dir/.mlvapp-iconset.XXXXXX") || fail "Unable to create an iconset directory"
+tmp_output="$output_dir/.${output##*/}.tmp.$$"
+
+cleanup()
+{
+    rm -rf "$iconset_dir"
+    rm -f "$tmp_output"
+}
+trap cleanup EXIT HUP INT TERM
+
+make_icon()
+{
+    size=$1
+    name=$2
+    destination="$iconset_dir/$name"
+    cp "$input" "$destination"
+    sips -Z "$size" "$destination" >/dev/null
+}
+
+make_icon 1024 icon_512x512@2x.png
+make_icon 512 icon_512x512.png
+cp "$iconset_dir/icon_512x512.png" "$iconset_dir/icon_256x256@2x.png"
+make_icon 256 icon_256x256.png
+cp "$iconset_dir/icon_256x256.png" "$iconset_dir/icon_128x128@2x.png"
+make_icon 128 icon_128x128.png
+make_icon 64 icon_64x64.png
+cp "$iconset_dir/icon_64x64.png" "$iconset_dir/icon_32x32@2x.png"
+make_icon 32 icon_32x32.png
+cp "$iconset_dir/icon_32x32.png" "$iconset_dir/icon_16x16@2x.png"
+make_icon 16 icon_16x16.png
+
+iconutil -c icns "$iconset_dir" -o "$tmp_output"
+[ -s "$tmp_output" ] || fail "iconutil did not produce an ICNS file"
+
+mv "$tmp_output" "$output"

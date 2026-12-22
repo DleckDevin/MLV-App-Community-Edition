@@ -7633,10 +7633,10 @@ bool MainWindow::queueBatchExports( const QString &folderName, const QString &fi
     if( !conflicts.isEmpty() )
     {
         OverwriteListDialog dialog( this );
-        dialog.ui->listWidget->addItems( conflicts );
+        dialog.setFilesToOverwrite( conflicts );
         const int choice = dialog.exec();
-        if( !choice ) return false;
-        skip = choice != 1;
+        if( choice != OverwriteListDialog::Overwrite && choice != OverwriteListDialog::Skip ) return false;
+        skip = choice == OverwriteListDialog::Skip;
     }
     m_lastExportPath = folderName;
     for( const Candidate &candidate : candidates )
@@ -8691,7 +8691,7 @@ void MainWindow::renameActiveClip( void )
     if( m_pModel->clip( row )->getName() == newFileName ) return;
 
     QString fileName = GET_RECEIPT(row)->fileName();
-    QString newFilePath = QFileInfo( fileName ).path() + "/" + newFileName;
+    QString newFilePath = QDir( QFileInfo( fileName ).path() ).filePath( newFileName );
 
     if( QFileInfo( newFileName ).fileName() != newFileName || newFileName.contains( '\\' ) ||
         QFileInfo( fileName ).suffix().compare( QFileInfo( newFileName ).suffix(), Qt::CaseInsensitive ) ) return;

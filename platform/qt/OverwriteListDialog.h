@@ -9,7 +9,7 @@
 #define OVERWRITELISTDIALOG_H
 
 #include <QDialog>
-#include "ui_OverwriteListDialog.h"
+#include <QStringList>
 
 namespace Ui {
 class OverwriteListDialog;
@@ -20,14 +20,24 @@ class OverwriteListDialog : public QDialog
     Q_OBJECT
 
 public:
-    explicit OverwriteListDialog(QWidget *parent = 0);
-    Ui::OverwriteListDialog *ui;
+    enum DialogResult {
+        Aborted = QDialog::Rejected,
+        Overwrite = QDialog::Accepted,
+        Skip = 2
+    };
+
+    explicit OverwriteListDialog(QWidget *parent = nullptr);
     ~OverwriteListDialog();
+
+    void setFilesToOverwrite(const QStringList &files);
 
 private slots:
     void on_pushButtonAbort_clicked();
     void on_pushButtonOverwrite_clicked();
     void on_pushButtonSkip_clicked();
+
+private:
+    Ui::OverwriteListDialog *ui;
 };
 
 #endif // OVERWRITELISTDIALOG_H

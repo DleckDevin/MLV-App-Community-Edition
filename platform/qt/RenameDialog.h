@@ -21,7 +21,7 @@ class RenameDialog : public QDialog
 public:
     explicit RenameDialog(QWidget *parent = nullptr, QString clipName = "myclip.MLV");
     ~RenameDialog();
-    QString clipName( void );
+    QString clipName( void ) const;
 
 private slots:
     void on_lineEdit_textChanged(const QString &arg1);

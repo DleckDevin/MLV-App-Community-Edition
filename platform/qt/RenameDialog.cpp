@@ -16,6 +16,7 @@ RenameDialog::RenameDialog(QWidget *parent, QString clipName) :
 {
     ui->setupUi(this);
     ui->lineEdit->setText( clipName );
+    on_lineEdit_textChanged( ui->lineEdit->text() );
 }
 
 RenameDialog::~RenameDialog()
@@ -23,7 +24,7 @@ RenameDialog::~RenameDialog()
     delete ui;
 }
 
-QString RenameDialog::clipName()
+QString RenameDialog::clipName() const
 {
     return ui->lineEdit->text();
 }
@@ -34,6 +35,7 @@ void RenameDialog::on_lineEdit_textChanged(const QString &arg1)
     const QString stem = name.completeBaseName().trimmed();
     ui->pushButtonRename->setEnabled( !stem.isEmpty() && stem != "." && stem != ".."
         && !arg1.contains( '/' ) && !arg1.contains( '\\' ) && !arg1.contains( ':' )
+        && !arg1.contains( QChar::Null )
         && name.suffix().compare( m_extension, Qt::CaseInsensitive ) == 0 );
 }
 

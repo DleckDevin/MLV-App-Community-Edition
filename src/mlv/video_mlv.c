@@ -282,6 +282,11 @@ static int valid_file_header(const mlv_file_hdr_t *header, uint64_t size)
     return !memcmp(header->fileMagic, "MLVI", 4) && header->blockSize >= sizeof(*header) && header->blockSize <= size;
 }
 
+static int valid_block_header(const mlv_hdr_t *header, const char *type, uint32_t block_size, size_t minimum_size)
+{
+    return block_size >= minimum_size && !memcmp(header->blockType, type, 4) && header->blockSize == block_size;
+}
+
 static int valid_raw_format(const mlv_file_hdr_t *file, const mlv_rawi_hdr_t *raw)
 {
     uint64_t pixels = (uint64_t)raw->xRes * raw->yRes;
@@ -289,7 +294,9 @@ static int valid_raw_format(const mlv_file_hdr_t *file, const mlv_rawi_hdr_t *ra
     return file->sourceFpsNom && file->sourceFpsDenom &&
            !memcmp(raw->blockType, "RAWI", 4) && raw->blockSize >= offsetof(mlv_rawi_hdr_t, raw_info.jpeg) &&
            pixels && pixels <= INT_MAX / 3 && pixels <= SIZE_MAX / (3 * sizeof(float)) &&
-           depth > 0 && depth <= 16 && pixels * depth <= UINT32_MAX;
+           depth > 0 && depth <= 16 && pixels * depth <= UINT32_MAX &&
+           raw->raw_info.black_level >= 0 && raw->raw_info.white_level > raw->raw_info.black_level &&
+           raw->raw_info.white_level <= UINT16_MAX;
 }
 
 static uint64_t packed_raw_size(uint64_t pixels, uint32_t bitdepth)
@@ -304,10 +311,11 @@ static uint32_t minimum_frame_size(const mlv_file_hdr_t *file, const mlv_rawi_hd
     return size > UINT32_MAX ? UINT32_MAX : (uint32_t)size;
 }
 
-static int read_metadata(FILE *stream, uint32_t block_size, void *header, size_t size)
+static int read_metadata(FILE *stream, uint32_t block_size, void *header, size_t size, const char *type)
 {
     if (block_size < size) memset(header, 0, size);
-    return fread(header, MIN(block_size, size), 1, stream) == 1;
+    return fread(header, MIN(block_size, size), 1, stream) == 1 &&
+           valid_block_header(header, type, block_size, sizeof(mlv_hdr_t));
 }
 
 static int matches_video_index(const mlv_vidf_hdr_t *header, const frame_index_t *entry)
@@ -934,6 +942,12 @@ mlvObject_t * initMlvObjectWithClip(char * mlvPath, int preview, int * err, char
 {
     mlvObject_t * video = initMlvObject();
     char error_message_tmp[256] = {0};
+    if (!video)
+    {
+        if (err) *err = MLV_ERR_OPEN;
+        if (error_message) strcpy(error_message, "Could not allocate MLV object.");
+        return NULL;
+    }
     int err_tmp =  openMlvClip(video, mlvPath, preview, error_message_tmp);
     if (err != NULL) *err = err_tmp;
     if (error_message != NULL) strcpy(error_message, error_message_tmp);
@@ -946,6 +960,12 @@ mlvObject_t * initMlvObjectWithMcrawClip(char * mlvPath, int preview, int * err,
 {
     mlvObject_t * video = initMlvObject();
     char error_message_tmp[256] = {0};
+    if (!video)
+    {
+        if (err) *err = MLV_ERR_OPEN;
+        if (error_message) strcpy(error_message, "Could not allocate MLV object.");
+        return NULL;
+    }
     int err_tmp =  openMcrawClip(video, mlvPath, preview, error_message_tmp);
     if (err != NULL) *err = err_tmp;
     if (error_message != NULL) strcpy(error_message, error_message_tmp);
@@ -958,6 +978,7 @@ mlvObject_t * initMlvObjectWithMcrawClip(char * mlvPath, int preview, int * err,
 mlvObject_t * initMlvObject()
 {
     mlvObject_t * video = (mlvObject_t *)calloc( 1, sizeof(mlvObject_t) );
+    if (!video) return NULL;
 
     /* Initialize index buffers with NULL,
      * will be allocated/reallocated later */
@@ -1011,6 +1032,7 @@ mlvObject_t * initMlvObject()
 /* Free all memory and close file */
 void freeMlvObject(mlvObject_t * video)
 {
+    if (!video) return;
     disableMlvCaching(video);
     isMlvActive(video) = 0;
 
@@ -1116,11 +1138,24 @@ static int mapp_source(FILE *stream, mapp_source_t *source)
     return fread(source->prefix, 1, bytes, stream) == bytes;
 }
 
-static uint64_t mapp_base_size(const mapp_header_t *header)
+static int add_u64(uint64_t *total, uint64_t value)
 {
+    if (value > UINT64_MAX - *total) return 0;
+    *total += value;
+    return 1;
+}
+
+static int mapp_base_size(const mapp_header_t *header, uint64_t *size)
+{
+    if (header->curve.blockSize && header->curve.blockSize < sizeof(header->curve)) return 0;
     uint64_t entries = (uint64_t)header->video_frames + header->audio_frames + header->vers_blocks;
-    return sizeof(*header) + sizeof(mapp_metadata_t) + header->chunks * sizeof(mapp_source_t) +
-           entries * sizeof(frame_index_t) + (header->curve.blockSize ? header->curve.blockSize - sizeof(header->curve) : 0);
+    uint64_t total = 0;
+    uint64_t curve_size = header->curve.blockSize ? header->curve.blockSize - sizeof(header->curve) : 0;
+    if (!add_u64(&total, sizeof(*header)) || !add_u64(&total, sizeof(mapp_metadata_t)) ||
+        !add_u64(&total, (uint64_t)header->chunks * sizeof(mapp_source_t)) ||
+        !add_u64(&total, entries * sizeof(frame_index_t)) || !add_u64(&total, curve_size)) return 0;
+    *size = total;
+    return 1;
 }
 
 static void save_mapp(mlvObject_t *video, const char *path, const mapp_source_t *sources)
@@ -1132,8 +1167,9 @@ static void save_mapp(mlvObject_t *video, const char *path, const mapp_source_t 
     }
     mapp_header_t header = { "MAPP", 0, MAPP_VERSION, video->block_num, video->frames, video->audios,
                              video->vers_blocks, video->audio_size, video->dark_frame_offset, video->filenum, video->CURV };
-    header.mapp_size = mapp_base_size(&header) + video->audio_size;
-    if (header.mapp_size > SIZE_MAX) return;
+    uint64_t base_size;
+    if (!mapp_base_size(&header, &base_size) || !add_u64(&base_size, video->audio_size)) return;
+    header.mapp_size = base_size;
     mapp_metadata_t metadata = { video->MLVI, video->RAWI, video->RAWC, video->IDNT, video->EXPO,
                                  video->LENS, video->ELNS, video->RTCI, video->WBAL, video->STYL,
                                  video->WAVI, video->DISO, video->DARK, video->INFO, video->info_index };
@@ -1171,6 +1207,35 @@ static int read_mapp_index(FILE *stream, frame_index_t **index, uint32_t count, 
     return 1;
 }
 
+static int read_chunk_at(mlvObject_t *video, int chunk, uint64_t offset, void *data, size_t size);
+static int validate_mapp_indexes(mlvObject_t *video,
+                                 const frame_index_t *frames, uint32_t frame_count,
+                                 const frame_index_t *audio_index, uint32_t audio_count,
+                                 const frame_index_t *versions, uint32_t version_count);
+
+static int valid_mapp_metadata(const mapp_metadata_t *metadata)
+{
+    if (!valid_block_header((const mlv_hdr_t *)&metadata->RAWI, "RAWI", metadata->RAWI.blockSize, sizeof(mlv_hdr_t)) ||
+        !valid_raw_format(&metadata->MLVI, &metadata->RAWI)) return 0;
+
+#define VALID_OPTIONAL_MAPP_HEADER(field, type) \
+    (!(metadata->field.blockSize) || valid_block_header((const mlv_hdr_t *)&metadata->field, type, \
+                                                        metadata->field.blockSize, sizeof(mlv_hdr_t)))
+    return VALID_OPTIONAL_MAPP_HEADER(RAWC, "RAWC") &&
+           VALID_OPTIONAL_MAPP_HEADER(IDNT, "IDNT") &&
+           VALID_OPTIONAL_MAPP_HEADER(EXPO, "EXPO") &&
+           VALID_OPTIONAL_MAPP_HEADER(LENS, "LENS") &&
+           VALID_OPTIONAL_MAPP_HEADER(ELNS, "ELNS") &&
+           VALID_OPTIONAL_MAPP_HEADER(RTCI, "RTCI") &&
+           VALID_OPTIONAL_MAPP_HEADER(WBAL, "WBAL") &&
+           VALID_OPTIONAL_MAPP_HEADER(STYL, "STYL") &&
+           VALID_OPTIONAL_MAPP_HEADER(WAVI, "WAVI") &&
+           VALID_OPTIONAL_MAPP_HEADER(DISO, "DISO") &&
+           VALID_OPTIONAL_MAPP_HEADER(DARK, "DARK") &&
+           VALID_OPTIONAL_MAPP_HEADER(INFO, "INFO");
+#undef VALID_OPTIONAL_MAPP_HEADER
+}
+
 static int load_mapp(mlvObject_t *video, const char *path, const mapp_source_t *sources)
 {
     FILE *stream = fopen(path, "rb");
@@ -1180,10 +1245,12 @@ static int load_mapp(mlvObject_t *video, const char *path, const mapp_source_t *
     uint16_t *curve = NULL;
     frame_index_t *frames = NULL, *audio_index = NULL, *versions = NULL;
     uint8_t *audio = NULL;
+    uint64_t base_size;
     if (fread(&header, sizeof(header), 1, stream) != 1 || memcmp(header.fileMagic, "MAPP", 4) ||
         header.mapp_version != MAPP_VERSION || header.chunks != (uint32_t)video->filenum || !header.video_frames ||
         (header.curve.blockSize && !valid_curve(&header.curve)) || header.mapp_size > SIZE_MAX ||
-        header.mapp_size < header.audio_size || header.mapp_size - header.audio_size != mapp_base_size(&header) ||
+        !mapp_base_size(&header, &base_size) || header.mapp_size < header.audio_size ||
+        header.mapp_size - header.audio_size != base_size ||
         file_set_pos(stream, 0, SEEK_END) || file_get_pos(stream) != header.mapp_size ||
         file_set_pos(stream, sizeof(header), SEEK_SET)) goto invalid;
 
@@ -1195,7 +1262,7 @@ static int load_mapp(mlvObject_t *video, const char *path, const mapp_source_t *
     }
     if (fread(&metadata, sizeof(metadata), 1, stream) != 1 ||
         memcmp(&metadata.MLVI, &sources[0].header, sizeof(metadata.MLVI)) ||
-        !valid_raw_format(&metadata.MLVI, &metadata.RAWI)) goto invalid;
+        !valid_mapp_metadata(&metadata)) goto invalid;
     if (metadata.INFO.blockSize)
     {
         uint16_t chunk = metadata.info_index.chunk_num;
@@ -1217,6 +1284,8 @@ static int load_mapp(mlvObject_t *video, const char *path, const mapp_source_t *
         audio = malloc(header.audio_size);
         if (!audio || fread(audio, header.audio_size, 1, stream) != 1) goto invalid;
     }
+    if (!validate_mapp_indexes(video, frames, header.video_frames, audio_index, header.audio_frames,
+                               versions, header.vers_blocks)) goto invalid;
     fclose(stream);
     video->MLVI = metadata.MLVI;
     video->RAWI = metadata.RAWI;
@@ -1314,6 +1383,44 @@ static int read_chunk_at(mlvObject_t *video, int chunk, uint64_t offset, void *d
     int success = !file_set_pos(stream, offset, SEEK_SET) && fread(data, size, 1, stream) == 1;
     pthread_mutex_unlock(video->main_file_mutex + chunk);
     return success;
+}
+
+static int validate_mapp_indexes(mlvObject_t *video,
+                                 const frame_index_t *frames, uint32_t frame_count,
+                                 const frame_index_t *audio_index, uint32_t audio_count,
+                                 const frame_index_t *versions, uint32_t version_count)
+{
+    for (uint32_t index = 0; index < frame_count; ++index)
+    {
+        mlv_vidf_hdr_t header;
+        if (!read_chunk_at(video, frames[index].chunk_num, frames[index].block_offset,
+                           &header, sizeof(header)) ||
+            !matches_video_index(&header, frames + index)) return 0;
+    }
+
+    for (uint32_t index = 0; index < audio_count; ++index)
+    {
+        const frame_index_t *entry = audio_index + index;
+        mlv_audf_hdr_t header;
+        uint64_t expected_size;
+        if (!read_chunk_at(video, entry->chunk_num, entry->block_offset, &header, sizeof(header)) ||
+            !valid_block_header((const mlv_hdr_t *)&header, "AUDF", header.blockSize, sizeof(header))) return 0;
+        expected_size = (uint64_t)sizeof(header) + header.frameSpace + entry->frame_size;
+        if (header.blockSize != expected_size ||
+            entry->frame_offset - entry->block_offset != (uint64_t)sizeof(header) + header.frameSpace) return 0;
+    }
+
+    for (uint32_t index = 0; index < version_count; ++index)
+    {
+        const frame_index_t *entry = versions + index;
+        mlv_vers_hdr_t header;
+        if (!read_chunk_at(video, entry->chunk_num, entry->block_offset, &header, sizeof(header)) ||
+            !valid_block_header((const mlv_hdr_t *)&header, "VERS", header.blockSize, sizeof(header)) ||
+            header.blockSize != (uint64_t)sizeof(header) + entry->frame_size ||
+            entry->frame_offset - entry->block_offset != sizeof(header)) return 0;
+    }
+
+    return 1;
 }
 
 static int valid_mlv_export(const mlvObject_t *video, int mode, uint32_t start, uint32_t end)
@@ -2467,6 +2574,7 @@ int openMlvClip(mlvObject_t * video, char * mlvPath, int open_mode, char * error
             else if ( memcmp(block_header.blockType, "VIDF", 4) == 0 )
             {
                 if (block_header.blockSize < sizeof(video->VIDF) || fread(&video->VIDF, sizeof(video->VIDF), 1, video->file[i]) != 1 ||
+                    !valid_block_header((const mlv_hdr_t *)&video->VIDF, "VIDF", block_header.blockSize, sizeof(video->VIDF)) ||
                     video->VIDF.frameSpace > block_header.blockSize - sizeof(video->VIDF))
                 {
                     sprintf(error_message, "Could not read VIDF block");
@@ -2499,6 +2607,7 @@ int openMlvClip(mlvObject_t * video, char * mlvPath, int open_mode, char * error
             else if ( memcmp(block_header.blockType, "AUDF", 4) == 0 )
             {
                 if (block_header.blockSize < sizeof(video->AUDF) || fread(&video->AUDF, sizeof(video->AUDF), 1, video->file[i]) != 1 ||
+                    !valid_block_header((const mlv_hdr_t *)&video->AUDF, "AUDF", block_header.blockSize, sizeof(video->AUDF)) ||
                     video->AUDF.frameSpace > block_header.blockSize - sizeof(video->AUDF))
                 {
                     sprintf(error_message, "Could not read AUDF block");
@@ -2526,25 +2635,25 @@ int openMlvClip(mlvObject_t * video, char * mlvPath, int open_mode, char * error
             }
             else if ( memcmp(block_header.blockType, "RAWI", 4) == 0 )
             {
-                if (!read_metadata(video->file[i], block_header.blockSize, &video->RAWI, sizeof(video->RAWI))) goto read_error;
+                if (!read_metadata(video->file[i], block_header.blockSize, &video->RAWI, sizeof(video->RAWI), "RAWI")) goto read_error;
             }
             else if ( memcmp(block_header.blockType, "RAWC", 4) == 0 )
             {
-                if (!read_metadata(video->file[i], block_header.blockSize, &video->RAWC, sizeof(video->RAWC))) goto read_error;
+                if (!read_metadata(video->file[i], block_header.blockSize, &video->RAWC, sizeof(video->RAWC), "RAWC")) goto read_error;
             }
             else if ( memcmp(block_header.blockType, "WAVI", 4) == 0 )
             {
-                if (!read_metadata(video->file[i], block_header.blockSize, &video->WAVI, sizeof(video->WAVI))) goto read_error;
+                if (!read_metadata(video->file[i], block_header.blockSize, &video->WAVI, sizeof(video->WAVI), "WAVI")) goto read_error;
             }
             else if ( memcmp(block_header.blockType, "EXPO", 4) == 0 )
             {
-                if (!read_metadata(video->file[i], block_header.blockSize, &video->EXPO, sizeof(video->EXPO))) goto read_error;
+                if (!read_metadata(video->file[i], block_header.blockSize, &video->EXPO, sizeof(video->EXPO), "EXPO")) goto read_error;
             }
             else if ( memcmp(block_header.blockType, "LENS", 4) == 0 )
             {
                 if( !lens_read )
                 {
-                    if (!read_metadata(video->file[i], block_header.blockSize, &video->LENS, sizeof(video->LENS))) goto read_error;
+                    if (!read_metadata(video->file[i], block_header.blockSize, &video->LENS, sizeof(video->LENS), "LENS")) goto read_error;
                     lens_read = 1; //read only first one
                     //Terminate string, if it isn't terminated.
                     for( int n = 0; n < 32; n++ )
@@ -2558,7 +2667,7 @@ int openMlvClip(mlvObject_t * video, char * mlvPath, int open_mode, char * error
             {
                 if( !elns_read )
                 {
-                    if (!read_metadata(video->file[i], block_header.blockSize, &video->ELNS, sizeof(video->ELNS))) goto read_error;
+                    if (!read_metadata(video->file[i], block_header.blockSize, &video->ELNS, sizeof(video->ELNS), "ELNS")) goto read_error;
                     elns_read = 1; //read only first one
                 }
             }
@@ -2566,7 +2675,7 @@ int openMlvClip(mlvObject_t * video, char * mlvPath, int open_mode, char * error
             {
                 if( !wbal_read )
                 {
-                    if (!read_metadata(video->file[i], block_header.blockSize, &video->WBAL, sizeof(video->WBAL))) goto read_error;
+                    if (!read_metadata(video->file[i], block_header.blockSize, &video->WBAL, sizeof(video->WBAL), "WBAL")) goto read_error;
                     wbal_read = 1; //read only first one
                 }
             }
@@ -2574,7 +2683,7 @@ int openMlvClip(mlvObject_t * video, char * mlvPath, int open_mode, char * error
             {
                 if( !styl_read )
                 {
-                    if (!read_metadata(video->file[i], block_header.blockSize, &video->STYL, sizeof(video->STYL))) goto read_error;
+                    if (!read_metadata(video->file[i], block_header.blockSize, &video->STYL, sizeof(video->STYL), "STYL")) goto read_error;
                     styl_read = 1; //read only first one
                 }
             }
@@ -2582,23 +2691,23 @@ int openMlvClip(mlvObject_t * video, char * mlvPath, int open_mode, char * error
             {
                 if( !rtci_read )
                 {
-                    if (!read_metadata(video->file[i], block_header.blockSize, &video->RTCI, sizeof(video->RTCI))) goto read_error;
+                    if (!read_metadata(video->file[i], block_header.blockSize, &video->RTCI, sizeof(video->RTCI), "RTCI")) goto read_error;
                     rtci_read = 1; //read only first one
                 }
             }
             else if ( memcmp(block_header.blockType, "IDNT", 4) == 0 )
             {
-                if (!read_metadata(video->file[i], block_header.blockSize, &video->IDNT, sizeof(video->IDNT))) goto read_error;
+                if (!read_metadata(video->file[i], block_header.blockSize, &video->IDNT, sizeof(video->IDNT), "IDNT")) goto read_error;
             }
             else if ( memcmp(block_header.blockType, "INFO", 4) == 0 )
             {
-                if (!read_metadata(video->file[i], block_header.blockSize, &video->INFO, sizeof(video->INFO))) goto read_error;
+                if (!read_metadata(video->file[i], block_header.blockSize, &video->INFO, sizeof(video->INFO), "INFO")) goto read_error;
                 video->info_index.chunk_num = i;
                 video->info_index.block_offset = block_start;
             }
             else if ( memcmp(block_header.blockType, "DISO", 4) == 0 )
             {
-                if (!read_metadata(video->file[i], block_header.blockSize, &video->DISO, sizeof(video->DISO))) goto read_error;
+                if (!read_metadata(video->file[i], block_header.blockSize, &video->DISO, sizeof(video->DISO), "DISO")) goto read_error;
             }
             else if ( memcmp(block_header.blockType, "MARK", 4) == 0 )
             {
@@ -2618,7 +2727,8 @@ int openMlvClip(mlvObject_t * video, char * mlvPath, int open_mode, char * error
             else if ( memcmp(block_header.blockType, "VERS", 4) == 0 )
             {
                 /* Find all VERS blocks and make index for them */
-                if (block_header.blockSize < sizeof(video->VERS) || fread(&video->VERS, sizeof(video->VERS), 1, video->file[i]) != 1)
+                if (block_header.blockSize < sizeof(video->VERS) || fread(&video->VERS, sizeof(video->VERS), 1, video->file[i]) != 1 ||
+                    !valid_block_header((const mlv_hdr_t *)&video->VERS, "VERS", block_header.blockSize, sizeof(video->VERS)))
                 {
                     sprintf(error_message, "Could not read VERS block");
                     return fail_mlv_open(video, MLV_ERR_INVALID);
@@ -2646,7 +2756,8 @@ int openMlvClip(mlvObject_t * video, char * mlvPath, int open_mode, char * error
             else if ( memcmp(block_header.blockType, "DARK", 4) == 0 )
             {
                 if (block_header.blockSize < sizeof(video->DARK) ||
-                    fread(&video->DARK, sizeof(video->DARK), 1, video->file[i]) != 1) goto read_error;
+                    fread(&video->DARK, sizeof(video->DARK), 1, video->file[i]) != 1 ||
+                    !valid_block_header((const mlv_hdr_t *)&video->DARK, "DARK", block_header.blockSize, sizeof(video->DARK))) goto read_error;
                 video->dark_frame_offset = block_start + sizeof(video->DARK);
             }
             else if ( memcmp(block_header.blockType, "CURV", 4) == 0 )
@@ -2654,6 +2765,7 @@ int openMlvClip(mlvObject_t * video, char * mlvPath, int open_mode, char * error
                 if( !curv_read )
                 {
                     if (next_block > file_size || fread(&video->CURV, sizeof(video->CURV), 1, video->file[i]) != 1 ||
+                        !valid_block_header((const mlv_hdr_t *)&video->CURV, "CURV", block_header.blockSize, sizeof(video->CURV)) ||
                         !valid_curve(&video->CURV))
                     {
                         snprintf(error_message, 256, "Invalid CURV block in:  %s", video->path);

@@ -94,6 +94,7 @@ void ClipInformation::setPathName(QString name, QString path)
 {
     m_name = name;
     m_path = path;
+    m_pReceipt->setFileName( path );
 }
 
 //Read saved metadata
@@ -158,6 +159,7 @@ void ClipInformation::setElement(int element, QVariant value)
         break;
     case 1:
         m_path = value.toString();
+        m_pReceipt->setFileName( m_path );
         break;
     case 2:
         m_camera = value.toString();

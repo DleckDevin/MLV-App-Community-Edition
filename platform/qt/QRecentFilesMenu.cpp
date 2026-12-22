@@ -1,5 +1,6 @@
 #include "QRecentFilesMenu.h"
 
+#include <QDataStream>
 #include <QFileInfo>
 
 static const qint32 RecentFilesMenuMagic = 0xff;
@@ -26,6 +27,8 @@ QRecentFilesMenu::QRecentFilesMenu(const QString & title, QWidget * parent)
 
 void QRecentFilesMenu::addRecentFile(const QString &fileName)
 {
+    if( fileName.isEmpty() ) return;
+
     m_files.removeAll(fileName);
     m_files.prepend(fileName);
 
@@ -37,14 +40,7 @@ void QRecentFilesMenu::addRecentFile(const QString &fileName)
 
 void QRecentFilesMenu::removeRecentFile(const QString &fileName)
 {
-    for( int i = 0; i < m_files.count(); i++ )
-    {
-        if( m_files.at( i ) == fileName )
-        {
-            m_files.removeAt( i );
-            break;
-        }
-    }
+    m_files.removeAll(fileName);
 
     updateRecentFileActions();
 }
@@ -90,18 +86,25 @@ QByteArray QRecentFilesMenu::saveState() const
 
 bool QRecentFilesMenu::restoreState(const QByteArray &state)
 {
-    int version = 0;
+    const qint32 version = 0;
     QByteArray sd = state;
     QDataStream stream(&sd, QIODevice::ReadOnly);
-    qint32 marker;
-    qint32 v;
+    qint32 marker = 0;
+    qint32 v = 0;
+    QStringList restoredFiles;
 
     stream >> marker;
     stream >> v;
     if (marker != RecentFilesMenuMagic || v != version)
         return false;
 
-    stream >> m_files;
+    stream >> restoredFiles;
+    if( stream.status() != QDataStream::Ok ) return false;
+
+    restoredFiles.removeAll(QString());
+    restoredFiles.removeDuplicates();
+    while( restoredFiles.size() > maxCount() ) restoredFiles.removeLast();
+    m_files = restoredFiles;
 
     updateRecentFileActions();
 
@@ -110,7 +113,9 @@ bool QRecentFilesMenu::restoreState(const QByteArray &state)
 
 void QRecentFilesMenu::setMaxCount(int count)
 {
-    m_maxCount = count;
+    m_maxCount = qMax(0, count);
+
+    while( m_files.size() > m_maxCount ) m_files.removeLast();
 
     updateRecentFileActions();
 }

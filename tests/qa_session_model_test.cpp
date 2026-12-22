@@ -1,9 +1,12 @@
 #include <QFile>
-#include <QGuiApplication>
+#include <QApplication>
+#include <QDir>
+#include <QFileInfo>
 #include <QTemporaryDir>
 
 #include <cassert>
 
+#include "../platform/qt/QRecentFilesMenu.h"
 #include "../platform/qt/SessionModel.h"
 
 static QString read_all(const QString &path)
@@ -13,11 +16,76 @@ static QString read_all(const QString &path)
     return QString::fromUtf8(file.readAll());
 }
 
+static void test_clip_path_state(const QTemporaryDir &directory)
+{
+    const QString unicodeDirectory = directory.filePath(QString::fromUtf8("路径/非常长的项目目录_значение_مرحبا"));
+    assert(QDir().mkpath(unicodeDirectory));
+    const QString clipPath = QDir(unicodeDirectory).filePath(QString::fromUtf8("测试_длинный_клип.MLV"));
+    const QString chunkPath = clipPath.left(clipPath.size() - 2) + "00";
+    QFile clipFile(clipPath);
+    QFile chunkFile(chunkPath);
+    assert(clipFile.open(QIODevice::WriteOnly));
+    assert(chunkFile.open(QIODevice::WriteOnly));
+    assert(clipFile.write(QByteArray(1024 * 1024, 'a')) == 1024 * 1024);
+    assert(chunkFile.write(QByteArray(1024 * 1024, 'b')) == 1024 * 1024);
+    clipFile.close();
+    chunkFile.close();
+
+    ClipInformation clip(QFileInfo(clipPath).fileName(), clipPath);
+    assert(clip.getPath() == clipPath);
+    assert(clip.getReceipt()->fileName() == clipPath);
+    assert(clip.getElement(17).toString() == "2 MB");
+
+    const QString renamedPath = QDir(unicodeDirectory).filePath(QString::fromUtf8("重新命名_é.MLV"));
+    clip.setPathName(QFileInfo(renamedPath).fileName(), renamedPath);
+    assert(clip.getPath() == renamedPath);
+    assert(clip.getReceipt()->fileName() == renamedPath);
+
+    const QString elementPath = QDir(unicodeDirectory).filePath(QString::fromUtf8("另一个.MLV"));
+    clip.setElement(1, elementPath);
+    assert(clip.getPath() == elementPath);
+    assert(clip.getReceipt()->fileName() == elementPath);
+}
+
+static void test_recent_files(const QTemporaryDir &directory)
+{
+    QRecentFilesMenu menu;
+    menu.setMaxCount(2);
+    const QString unicodePath = directory.filePath(QString::fromUtf8("路径/非常长的会话_é_длинный_مرحبا.masxml"));
+    const QString secondPath = directory.filePath("second.masxml");
+    menu.addRecentFile(unicodePath);
+    menu.addRecentFile(secondPath);
+    menu.addRecentFile(unicodePath);
+    assert(menu.actions().size() == 4);
+    assert(menu.actions().at(0)->data().toString() == unicodePath);
+    assert(menu.actions().at(1)->data().toString() == secondPath);
+
+    const QByteArray saved = menu.saveState();
+    QRecentFilesMenu restored;
+    restored.setMaxCount(2);
+    assert(restored.restoreState(saved));
+    assert(restored.actions().at(0)->data().toString() == unicodePath);
+    assert(restored.actions().at(1)->data().toString() == secondPath);
+
+    const QString keepPath = directory.filePath("keep.masxml");
+    restored.addRecentFile(keepPath);
+    assert(!restored.restoreState(saved.left(saved.size() - 1)));
+    assert(restored.actions().at(0)->data().toString() == keepPath);
+
+    restored.setMaxCount(-1);
+    restored.addRecentFile(unicodePath);
+    assert(restored.maxCount() == 0);
+    assert(!restored.isEnabled());
+}
+
 int main(int argc, char **argv)
 {
-    QGuiApplication application(argc, argv);
+    QApplication application(argc, argv);
     QTemporaryDir directory;
     assert(directory.isValid());
+
+    test_clip_path_state(directory);
+    test_recent_files(directory);
 
     const QString clipPath = directory.filePath("clip.MLV");
     QFile clipFile(clipPath);

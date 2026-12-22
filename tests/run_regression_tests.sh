@@ -49,6 +49,22 @@ if command -v qmake6 >/dev/null 2>&1; then
         make -j"${JOBS:-2}"
         ./qt_fcpxml_test
     )
+    external_tool_build_dir="$build_dir/qt_external_tool"
+    mkdir -p "$external_tool_build_dir"
+    (
+        cd "$external_tool_build_dir"
+        qmake6 "$root_dir/platform/qt/tests/ExternalToolTest.pro" CONFIG+=debug
+        make -j"${JOBS:-2}"
+        QT_QPA_PLATFORM=offscreen ./external-tool-test
+    )
+    playback_build_dir="$build_dir/qt_playback"
+    mkdir -p "$playback_build_dir"
+    (
+        cd "$playback_build_dir"
+        qmake6 "$root_dir/platform/qt/tests/PlaybackClockTest.pro" CONFIG+=debug
+        make -j"${JOBS:-2}"
+        QT_QPA_PLATFORM=offscreen ./playback-clock-test
+    )
 else
     printf '%s\n' 'SKIP: qmake6 is not installed; Qt session-model test not run.'
 fi

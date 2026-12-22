@@ -11,6 +11,65 @@
 #include <QLinearGradient>
 #include <QFontDatabase>
 #include <QString>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+
+namespace
+{
+struct RationalFrameRate
+{
+    uint64_t numerator;
+    uint64_t denominator;
+    uint64_t displayFramesPerSecond;
+};
+
+uint64_t greatestCommonDivisor( uint64_t first, uint64_t second )
+{
+    while( second != 0 )
+    {
+        const uint64_t remainder = first % second;
+        first = second;
+        second = remainder;
+    }
+    return first;
+}
+
+RationalFrameRate rationalFrameRate( double clipFps )
+{
+    if( !std::isfinite( clipFps ) || clipFps <= 0.0 ) clipFps = 1.0;
+
+    const struct KnownRate
+    {
+        double value;
+        uint64_t numerator;
+        uint64_t denominator;
+        uint64_t displayFramesPerSecond;
+    } knownRates[] = {
+        { 24000.0 / 1001.0, 24000, 1001, 24 },
+        { 30000.0 / 1001.0, 30000, 1001, 30 },
+        { 60000.0 / 1001.0, 60000, 1001, 60 }
+    };
+
+    for( const KnownRate &knownRate : knownRates )
+    {
+        if( std::abs( clipFps - knownRate.value ) < 0.0005 )
+            return { knownRate.numerator, knownRate.denominator, knownRate.displayFramesPerSecond };
+    }
+
+    constexpr uint64_t scale = 1000000;
+    const double maxScaledRate = static_cast<double>( std::numeric_limits<long long>::max() ) / scale;
+    if( clipFps >= maxScaledRate ) clipFps = 1.0;
+    uint64_t numerator = static_cast<uint64_t>( std::llround( clipFps * scale ) );
+    if( numerator == 0 ) numerator = 1;
+    const uint64_t divisor = greatestCommonDivisor( numerator, scale );
+    numerator /= divisor;
+    const uint64_t denominator = scale / divisor;
+    const uint64_t displayFramesPerSecond = std::max<uint64_t>( 1, static_cast<uint64_t>( std::llround( clipFps ) ) );
+    return { numerator, denominator, displayFramesPerSecond };
+}
+}
 
 //Constructor
 TimeCodeLabel::TimeCodeLabel()
@@ -28,7 +87,7 @@ TimeCodeLabel::~TimeCodeLabel()
 }
 
 //Get the image for frameNumber at clipFps
-QImage TimeCodeLabel::getTimeCodeLabel(uint32_t frameNumber, float clipFps)
+QImage TimeCodeLabel::getTimeCodeLabel(uint32_t frameNumber, double clipFps)
 {
     //Background
     m_tcImage->fill( QColor( 20, 20, 20, 255 ) );
@@ -99,27 +158,16 @@ QImage TimeCodeLabel::getTimeCodeLabel(uint32_t frameNumber, float clipFps)
 }
 
 //Generate Timecode String
-QString TimeCodeLabel::getTimeCodeFromFps(uint32_t frameNumber, float clipFps, bool space)
+QString TimeCodeLabel::getTimeCodeFromFps(uint32_t frameNumber, double clipFps, bool space)
 {
-    int frame = 0;
-    //Invalid
-    if( clipFps == 0.0f ) clipFps = 1.0f;
-    //Normal
-    else if( clipFps >= 1.0 )
-    {
-        frame = (int) (frameNumber % (int)(clipFps+0.5));
-        frameNumber /= (int)(clipFps+0.5);
-    }
-    //Very slow fps
-    else
-    {
-        frameNumber = (int)(frameNumber / clipFps);
-    }
-    int seconds = (int) (frameNumber % 60);
-    frameNumber /= 60;
-    int minutes = (int) (frameNumber % 60);
-    frameNumber /= 60;
-    int hours = (int) (frameNumber);
+    const RationalFrameRate rate = rationalFrameRate( clipFps );
+    const uint64_t scaledFrameNumber = static_cast<uint64_t>( frameNumber ) * rate.denominator;
+    const uint64_t totalSeconds = scaledFrameNumber / rate.numerator;
+    const uint64_t remainder = scaledFrameNumber % rate.numerator;
+    const uint64_t frame = ( remainder * rate.displayFramesPerSecond ) / rate.numerator;
+    const uint64_t seconds = totalSeconds % 60;
+    const uint64_t minutes = ( totalSeconds / 60 ) % 60;
+    const uint64_t hours = totalSeconds / 3600;
 
     if( space )
     {

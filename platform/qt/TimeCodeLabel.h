@@ -15,8 +15,8 @@ class TimeCodeLabel
 public:
     TimeCodeLabel();
     ~TimeCodeLabel();
-    QImage getTimeCodeLabel( uint32_t frameNumber, float clipFps );
-    QString getTimeCodeFromFps(uint32_t frameNumber, float clipFps, bool space = false);
+    QImage getTimeCodeLabel( uint32_t frameNumber, double clipFps );
+    QString getTimeCodeFromFps(uint32_t frameNumber, double clipFps, bool space = false);
     void setTimeDurationMode( bool mode );
 
 private:

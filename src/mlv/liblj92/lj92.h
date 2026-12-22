@@ -24,6 +24,8 @@ SOFTWARE.
 #ifndef LJ92_H
 #define LJ92_H
 
+#include <stdint.h>
+
 enum LJ92_ERRORS {
     LJ92_ERROR_NONE = 0,
     LJ92_ERROR_CORRUPT = -1,

@@ -38,7 +38,6 @@ typedef uint32_t u32;
 
 typedef struct _ljp {
     u8* data;
-    u8* dataend;
     int datalen;
     int scanstart;
     int ix;
@@ -67,43 +66,74 @@ typedef struct _ljp {
     // Parse state
     int cnt;
     u32 b;
+    int entropy_error;
+    int have_huff;
+    int have_sof;
     u16* image;
     u16* rowcache;
     u16* outrow[2];
 } ljp;
 
 static int find(ljp* self) {
-    int ix = self->ix;
-    u8* data = self->data;
-    while (data[ix] != 0xFF && ix<(self->datalen-1)) {
-        ix += 1;
+    while (self->ix < self->datalen) {
+        while (self->ix < self->datalen && self->data[self->ix] != 0xff)
+            self->ix++;
+        if (self->ix >= self->datalen)
+            return -1;
+        while (self->ix < self->datalen && self->data[self->ix] == 0xff)
+            self->ix++;
+        if (self->ix >= self->datalen)
+            return -1;
+        int marker = self->data[self->ix++];
+        if (marker != 0x00)
+            return marker;
     }
-    ix += 2;
-    if (ix>=self->datalen) return -1;
-    self->ix = ix;
-    return data[ix-1];
+    return -1;
 }
 
 #define BEH(ptr) ((((int)(*&ptr))<<8)|(*(&ptr+1)))
 
+static int segment_end(const ljp* self, int minimum_length, int* end) {
+    if (self->ix < 0 || self->ix > self->datalen - 2)
+        return LJ92_ERROR_CORRUPT;
+    int length = BEH(self->data[self->ix]);
+    if (length < minimum_length || length > self->datalen - self->ix)
+        return LJ92_ERROR_CORRUPT;
+    *end = self->ix + length;
+    return LJ92_ERROR_NONE;
+}
+
 static int parseHuff(ljp* self) {
     int ret = LJ92_ERROR_CORRUPT;
-    u8* huffhead = &self->data[self->ix]; // xstruct.unpack('>HB16B',self.data[self.ix:self.ix+19])
-    u8* bits = &huffhead[2];
-    bits[0] = 0; // Because table starts from 1
+    int end;
+    if (segment_end(self, 19, &end) != LJ92_ERROR_NONE)
+        return ret;
+    const u8* huffhead = &self->data[self->ix]; // xstruct.unpack('>HB16B',self.data[self->ix:self->ix+19])
+    const u8* bits = &huffhead[2];
     int hufflen = BEH(huffhead[0]);
-    if ((self->ix + hufflen) >= self->datalen) return ret;
+    int symbol_count = 0;
+    for (int i = 1; i <= 16; i++)
+        symbol_count += bits[i];
+    if (symbol_count <= 0 || symbol_count > 256 || symbol_count != hufflen - 19)
+        return ret;
+
+    int left = 1;
+    for (int i = 1; i <= 16; i++) {
+        left = (left << 1) - bits[i];
+        if (left < 0)
+            return ret;
+    }
 #ifdef SLOW_HUFF
-    u8* huffval = calloc(hufflen - 19,sizeof(u8));
+    u8* huffval = calloc((size_t)symbol_count,sizeof(u8));
     if (huffval == NULL) return LJ92_ERROR_NO_MEMORY;
     self->huffval = huffval;
-    for (int hix=0;hix<(hufflen-19);hix++) {
+    for (int hix=0;hix<symbol_count;hix++) {
         huffval[hix] = self->data[self->ix+19+hix];
 #ifdef DEBUG
         printf("huffval[%d]=%d\n",hix,huffval[hix]);
 #endif
     }
-    self->ix += hufflen;
+    self->ix = end;
     // Generate huffman table
     int k = 0;
     int i = 1;
@@ -216,17 +246,21 @@ static int parseHuff(ljp* self) {
     ret = LJ92_ERROR_NONE;
 #else
     /* Calculate huffman direct lut */
-    // How many bits in the table - find highest entry
     u8* huffvals = &self->data[self->ix+19];
     int maxbits = 16;
     while (maxbits>0) {
         if (bits[maxbits]) break;
         maxbits--;
     }
+    if (maxbits <= 0)
+        return ret;
     self->huffbits = maxbits;
     /* Now fill the lut */
-    u16* hufflut = malloc((1<<maxbits) * sizeof(u16));
+    size_t lut_size = (size_t)1 << maxbits;
+    u16* hufflut = malloc(lut_size * sizeof(u16));
     if (hufflut == NULL) return LJ92_ERROR_NO_MEMORY;
+    for (size_t lut_index = 0; lut_index < lut_size; lut_index++)
+        hufflut[lut_index] = UINT16_MAX;
     self->hufflut = hufflut;
     int i = 0;
     int hv = 0;
@@ -237,7 +271,7 @@ static int parseHuff(ljp* self) {
 #ifdef DEBUG
     printf("%04x:%x:%d:%x\n",i,huffvals[hv],bitsused,1<<(maxbits-bitsused));
 #endif
-    while (i<1<<maxbits) {
+    while (i < (int)lut_size) {
         if (bitsused>maxbits) {
             break; // Done. Should never get here!
         }
@@ -250,6 +284,8 @@ static int parseHuff(ljp* self) {
             rv = 0;
             vl++;
             hv++;
+            if (hv >= symbol_count)
+                break;
 #ifdef DEBUG
             printf("%04x:%x:%d:%x\n",i,huffvals[hv],bitsused,1<<(maxbits-bitsused));
 #endif
@@ -263,72 +299,92 @@ static int parseHuff(ljp* self) {
     }
     ret = LJ92_ERROR_NONE;
 #endif
+    self->ix = end;
+    self->have_huff = 1;
     return ret;
 }
 
 static int parseSof3(ljp* self) {
-    if (self->ix+6 >= self->datalen) return LJ92_ERROR_CORRUPT;
+    int end;
+    if (segment_end(self, 8, &end) != LJ92_ERROR_NONE)
+        return LJ92_ERROR_CORRUPT;
     self->y = BEH(self->data[self->ix+3]);
     self->x = BEH(self->data[self->ix+5]);
     self->bits = self->data[self->ix+2];
     self->components = self->data[self->ix + 7];
-    self->ix += BEH(self->data[self->ix]);
+    if (self->x <= 0 || self->y <= 0 || self->bits < 1 || self->bits > 16 || self->components <= 0)
+        return LJ92_ERROR_CORRUPT;
+    if (end - self->ix < 8 + 3 * self->components ||
+        self->x > INT_MAX / self->components ||
+        (uint64_t)self->x * (uint64_t)self->y > (uint64_t)INT_MAX / (uint64_t)self->components)
+        return LJ92_ERROR_CORRUPT;
+    self->ix = end;
+    self->have_sof = 1;
     return LJ92_ERROR_NONE;
 }
 
 static int parseBlock(ljp* self) {
-    self->ix += BEH(self->data[self->ix]);
-    if (self->ix >= self->datalen) return LJ92_ERROR_CORRUPT;
+    int end;
+    if (segment_end(self, 2, &end) != LJ92_ERROR_NONE)
+        return LJ92_ERROR_CORRUPT;
+    self->ix = end;
     return LJ92_ERROR_NONE;
 }
 
 #ifdef SLOW_HUFF
 static int nextbit(ljp* self) {
-    u32 b = self->b;
     if (self->cnt == 0) {
-        u8* data = &self->data[self->ix];
-        u32 next = *data++;
-        b = next;
-        if (next == 0xff) {
-            data++;
-            self->ix++;
+        if (self->ix < 0 || self->ix >= self->datalen) {
+            self->entropy_error = 1;
+            return 0;
         }
-        self->ix++;
+        u8 next = self->data[self->ix++];
+        if (next == 0xff) {
+            if (self->ix >= self->datalen || self->data[self->ix++] != 0x00) {
+                self->entropy_error = 1;
+                return 0;
+            }
+        }
+        self->b = next;
         self->cnt = 8;
     }
-    int bit = b >> 7;
+    int bit = self->b >> 7;
     self->cnt--;
-    self->b = (b << 1)&0xFF;
+    self->b = (self->b << 1) & 0xff;
     return bit;
 }
 
 static int decode(ljp* self) {
     int i = 1;
     int code = nextbit(self);
-    while (code > self->maxcode[i]) {
+    while (i <= 16 && code > self->maxcode[i]) {
         i++;
         code = (code << 1) + nextbit(self);
     }
+    if (self->entropy_error || i > 16) {
+        self->entropy_error = 1;
+        return 0;
+    }
     int j = self->valptr[i];
     j = j + code - self->mincode[i];
-    int value = self->huffval[j];
-    return value;
+    if (j < 0 || j >= 256) {
+        self->entropy_error = 1;
+        return 0;
+    }
+    return self->huffval[j];
 }
 
 static int receive(ljp* self,int ssss) {
-    if (ssss == 16) {
+    if (ssss == 16)
         return 1 << 15;
-    }
-    int i = 0;
     int v = 0;
-    while (i != ssss) {
-        i++;
-        v = (v<<1) + nextbit(self);
-    }
+    for (int i = 0; i < ssss; i++)
+        v = (v << 1) + nextbit(self);
     return v;
 }
 
 static int extend(ljp* self,int v,int t) {
+    (void)self;
     if (t == 0) return 0;
     int vt = 1<<(t-1);
     if (v < vt) {
@@ -339,92 +395,108 @@ static int extend(ljp* self,int v,int t) {
 }
 #endif
 
+#ifndef SLOW_HUFF
+static int entropy_byte(ljp* self, u8* value) {
+    if (self->ix < 0 || self->ix >= self->datalen) {
+        self->entropy_error = 1;
+        return 0;
+    }
+    *value = self->data[self->ix++];
+    if (*value == 0xff) {
+        if (self->ix >= self->datalen || self->data[self->ix++] != 0x00) {
+            self->entropy_error = 1;
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int ensure_bits(ljp* self, int count) {
+    while (self->cnt < count) {
+        u8 value;
+        if (!entropy_byte(self, &value))
+            return 0;
+        self->b = (self->b << 8) | value;
+        self->cnt += 8;
+    }
+    return 1;
+}
+
+static u32 take_bits(ljp* self, int count) {
+    if (count == 0)
+        return 0;
+    u32 value = self->b >> (self->cnt - count);
+    self->cnt -= count;
+    self->b = self->cnt == 0 ? 0 : self->b & (((u32)1 << self->cnt) - 1);
+    return value;
+}
+#endif
+
 inline static int nextdiff(ljp* self) {
 #ifdef SLOW_HUFF
     int t = decode(self);
+    if (self->entropy_error)
+        return 0;
     int diff = receive(self,t);
-    diff = extend(self,diff,t);
+    if (self->entropy_error)
+        return 0;
+    return extend(self,diff,t);
 #else
-    u32 b = self->b;
-    int cnt = self->cnt;
-    int huffbits = self->huffbits;
-    int ix = self->ix;
-    int next;
-    while (cnt < huffbits) {
-        if (ix < 0 || ix + 1 >= self->datalen) {
-            self->ix = self->datalen;
-            return 0;
-        }
-        next = (u16)self->data[ix] | ((u16)self->data[ix + 1] << 8);
-        int one = next&0xFF;
-        int two = next>>8;
-        b = (b<<16)|(one<<8)|two;
-        cnt += 16;
-        ix += 2;
-        if (one==0xFF) {
-            //printf("%x %x %x %x %d\n",one,two,b,b>>8,cnt);
-            b >>= 8;
-            cnt -= 8;
-        } else if (two==0xFF) ix++;
-    }
-    int index = b >> (cnt - huffbits);
+    if (!ensure_bits(self, self->huffbits))
+        return 0;
+    u32 index = self->b >> (self->cnt - self->huffbits);
     u16 ssssused = self->hufflut[index];
-    int usedbits = ssssused&0xFF;
-    int t = ssssused>>8;
-    //self->sssshist[t]++;
-    cnt -= usedbits;
-    int keepbitsmask = (1 << cnt)-1;
-    b &= keepbitsmask;
-    int diff;
-    if (t == 16) {
-        diff = 1 << 15;
-    } else if (t == 0) {
-        diff = 0;
-    } else {
-        while (cnt < t) {
-            if (ix < 0 || ix + 1 >= self->datalen) {
-                self->ix = self->datalen;
-                return 0;
-            }
-            next = (u16)self->data[ix] | ((u16)self->data[ix + 1] << 8);
-            int one = next&0xFF;
-            int two = next>>8;
-            b = (b<<16)|(one<<8)|two;
-            cnt += 16;
-            ix += 2;
-            if (one==0xFF) {
-                b >>= 8;
-                cnt -= 8;
-            } else if (two==0xFF) ix++;
-        }
-        cnt -= t;
-        diff = b >> cnt;
-        int vt = 1<<(t-1);
-        if (diff < vt) {
-            vt = -((1 << t) - 1);
-            diff += vt;
-        }
+    int usedbits = ssssused & 0xff;
+    int t = ssssused >> 8;
+    if (ssssused == UINT16_MAX || usedbits <= 0 || usedbits > self->huffbits || t > 16) {
+        self->entropy_error = 1;
+        return 0;
     }
-    keepbitsmask = (1 << cnt)-1;
-    self->b = b & keepbitsmask;
-    self->cnt = cnt;
-    self->ix = ix;
-    //printf("%d %d\n",t,diff);
-#ifdef DEBUG
-#endif
-#endif
+    take_bits(self, usedbits);
+    if (t == 16)
+        return 1 << 15;
+    if (t == 0)
+        return 0;
+    if (!ensure_bits(self, t))
+        return 0;
+    int diff = (int)take_bits(self, t);
+    int vt = 1 << (t - 1);
+    if (diff < vt)
+        diff -= (1 << t) - 1;
     return diff;
+#endif
+}
+
+static int finish_entropy(ljp* self) {
+    if (self->entropy_error || self->ix < 0 || self->ix > self->datalen - 2)
+        return LJ92_ERROR_CORRUPT;
+    if (self->data[self->ix] != 0xff || self->data[self->ix + 1] != 0xd9)
+        return LJ92_ERROR_CORRUPT;
+    return LJ92_ERROR_NONE;
+}
+
+static int output_value(ljp* self, int value, int* output) {
+    if (self->linearize) {
+        if (value < 0 || value >= self->linlen)
+            return LJ92_ERROR_CORRUPT;
+        *output = self->linearize[value];
+    } else {
+        *output = value;
+    }
+    return LJ92_ERROR_NONE;
 }
 
 static int parsePred6(ljp* self) {
     int ret = LJ92_ERROR_CORRUPT;
     self->ix = self->scanstart;
-    //int compcount = self->data[self->ix+2];
-    self->ix += BEH(self->data[self->ix]);
+    int scan_length;
+    if (segment_end(self, 6, &scan_length) != LJ92_ERROR_NONE)
+        return ret;
+    self->ix = scan_length;
     self->cnt = 0;
     self->b = 0;
+    self->entropy_error = 0;
     int write = self->writelen;
-    // Now need to decode huffman coded values
     int c = 0;
     int pixels = self->y * self->x;
     u16* out = self->image;
@@ -432,42 +504,34 @@ static int parsePred6(ljp* self) {
     u16* thisrow = self->outrow[0];
     u16* lastrow = self->outrow[1];
 
-    // First pixel predicted from base value
     int diff;
     int Px;
     int col = 0;
-    //int row = 0;
     int left = 0;
     int linear;
 
-    // First pixel
     diff = nextdiff(self);
+    if (self->entropy_error)
+        return ret;
     Px = 1 << (self->bits-1);
-    left = Px + diff;
-    left = (u16) (left%65536);
-    if (self->linearize)
-        linear = self->linearize[left];
-    else
-        linear = left;
-    thisrow[col++] = left;
-    out[c++] = linear;
-    if (self->ix >= self->datalen) return ret;
+    left = (u16)(Px + diff);
+    if (output_value(self, left, &linear) != LJ92_ERROR_NONE)
+        return ret;
+    thisrow[col++] = (u16)left;
+    out[c++] = (u16)linear;
     --write;
-    int rowcount = self->x-1;
+    int rowcount = self->x - 1;
     while (rowcount--) {
         diff = nextdiff(self);
+        if (self->entropy_error)
+            return ret;
         Px = left;
-        left = Px + diff;
-        left = (u16) (left%65536);
-        if (self->linearize)
-            linear = self->linearize[left];
-        else
-            linear = left;
-        thisrow[col++] = left;
-        out[c++] = linear;
-        //printf("%d %d %d %d %x\n",col-1,diff,left,thisrow[col-1],&thisrow[col-1]);
-        if (self->ix >= self->datalen) return ret;
-        if (--write==0) {
+        left = (u16)(Px + diff);
+        if (output_value(self, left, &linear) != LJ92_ERROR_NONE)
+            return ret;
+        thisrow[col++] = (u16)left;
+        out[c++] = (u16)linear;
+        if (--write == 0) {
             out += self->skiplen;
             write = self->writelen;
         }
@@ -475,42 +539,33 @@ static int parsePred6(ljp* self) {
     temprow = lastrow;
     lastrow = thisrow;
     thisrow = temprow;
-    //row++;
-    //printf("%x %x\n",thisrow,lastrow);
-    while (c<pixels) {
+    while (c < pixels) {
         col = 0;
         diff = nextdiff(self);
-        Px = lastrow[col]; // Use value above for first pixel in row
-        left = Px + diff;
-        left = (u16) (left%65536);
-        if (self->linearize) {
-            if (left>self->linlen) return LJ92_ERROR_CORRUPT;
-            linear = self->linearize[left];
-        } else
-            linear = left;
-        thisrow[col++] = left;
-        //printf("%d %d %d %d\n",col,diff,left,lastrow[col]);
-        out[c++] = linear;
-        if (self->ix >= self->datalen) break;
-        rowcount = self->x-1;
-        if (--write==0) {
+        if (self->entropy_error)
+            return ret;
+        Px = lastrow[col];
+        left = (u16)(Px + diff);
+        if (output_value(self, left, &linear) != LJ92_ERROR_NONE)
+            return ret;
+        thisrow[col++] = (u16)left;
+        out[c++] = (u16)linear;
+        rowcount = self->x - 1;
+        if (--write == 0) {
             out += self->skiplen;
             write = self->writelen;
         }
         while (rowcount--) {
             diff = nextdiff(self);
-            Px = lastrow[col] + ((left - lastrow[col-1])>>1);
-            left = Px + diff;
-            left = (u16) (left%65536);
-            //printf("%d %d %d %d %d %x\n",col,diff,left,lastrow[col],lastrow[col-1],&lastrow[col]);
-            if (self->linearize) {
-                if (left>self->linlen) return LJ92_ERROR_CORRUPT;
-                linear = self->linearize[left];
-            } else
-                linear = left;
-            thisrow[col++] = left;
-            out[c++] = linear;
-            if (--write==0) {
+            if (self->entropy_error)
+                return ret;
+            Px = lastrow[col] + ((left - lastrow[col-1]) >> 1);
+            left = (u16)(Px + diff);
+            if (output_value(self, left, &linear) != LJ92_ERROR_NONE)
+                return ret;
+            thisrow[col++] = (u16)left;
+            out[c++] = (u16)linear;
+            if (--write == 0) {
                 out += self->skiplen;
                 write = self->writelen;
             }
@@ -518,98 +573,104 @@ static int parsePred6(ljp* self) {
         temprow = lastrow;
         lastrow = thisrow;
         thisrow = temprow;
-        if (self->ix >= self->datalen) break;
     }
-    if (c >= pixels) ret = LJ92_ERROR_NONE;
-    return ret;
+    if (finish_entropy(self) != LJ92_ERROR_NONE)
+        return ret;
+    return LJ92_ERROR_NONE;
 }
 
 static int parseScan(ljp* self) {
-    int ret = LJ92_ERROR_CORRUPT;
-    //memset(self->sssshist,0,sizeof(self->sssshist));
-    self->ix = self->scanstart;
-    int compcount = self->data[self->ix+2];
-    int pred = self->data[self->ix+3+2*compcount];
-    if (pred<0 || pred>7) return ret;
-    if (pred==6) return parsePred6(self); // Fast path
-    self->ix += BEH(self->data[self->ix]);
+    int scan_end;
+    if (segment_end(self, 6, &scan_end) != LJ92_ERROR_NONE)
+        return LJ92_ERROR_CORRUPT;
+    int compcount = self->data[self->scanstart + 2];
+    if (compcount <= 0 || compcount != self->components ||
+        compcount > (scan_end - self->scanstart - 6) / 2)
+        return LJ92_ERROR_CORRUPT;
+    int pred_offset = self->scanstart + 3 + 2 * compcount;
+    if (pred_offset + 2 >= scan_end || self->data[pred_offset + 1] != 0 ||
+        self->data[pred_offset + 2] != 0)
+        return LJ92_ERROR_CORRUPT;
+    int pred = self->data[pred_offset];
+    if (pred < 0 || pred > 7)
+        return LJ92_ERROR_CORRUPT;
+    if (pred == 6 && self->components != 1)
+        return LJ92_ERROR_CORRUPT;
+    if (pred == 6)
+        return parsePred6(self);
+
+    self->ix = scan_end;
     self->cnt = 0;
     self->b = 0;
+    self->entropy_error = 0;
     u16* out = self->image;
     u16* thisrow = self->outrow[0];
     u16* lastrow = self->outrow[1];
 
-    // First pixel predicted from base value
-    int diff;
-    int Px = 0;
-    int left = 0;
     for (int row = 0; row < self->y; row++) {
         for (int col = 0; col < self->x; col++) {
             int colx = col * self->components;
             for (int c = 0; c < self->components; c++) {
-                if ((col==0)&&(row==0)) {
-                    Px = 1 << (self->bits-1);
-                } else if (row==0) {
-                    // Px = left;
+                int Px;
+                if ((col == 0) && (row == 0)) {
+                    Px = 1 << (self->bits - 1);
+                } else if (row == 0) {
                     Px = thisrow[(col - 1) * self->components + c];
-                } else if (col==0) {
-                    Px = lastrow[c];  // Use value above for first pixel in row
+                } else if (col == 0) {
+                    Px = lastrow[c];
                 } else {
                     int prev_colx = (col - 1) * self->components;
-   
+                    int left = thisrow[prev_colx + c];
                     switch (pred) {
                         case 0:
-                          Px = 0;
-                          break;  // No prediction... should not be used
+                            Px = 0;
+                            break;
                         case 1:
-                          Px = thisrow[prev_colx + c];
-                          break;
+                            Px = left;
+                            break;
                         case 2:
-                          Px = lastrow[colx + c];
-                          break;
+                            Px = lastrow[colx + c];
+                            break;
                         case 3:
-                          Px = lastrow[prev_colx + c];
-                          break;
+                            Px = lastrow[prev_colx + c];
+                            break;
                         case 4:
-                          Px = left + lastrow[colx + c] - lastrow[prev_colx + c];
-                          break;
+                            Px = left + lastrow[colx + c] - lastrow[prev_colx + c];
+                            break;
                         case 5:
-                          Px = left + ((lastrow[colx + c] - lastrow[prev_colx + c]) >> 1);
-                          break;
+                            Px = left + ((lastrow[colx + c] - lastrow[prev_colx + c]) >> 1);
+                            break;
                         case 6:
-                          Px = lastrow[colx + c] + ((left - lastrow[prev_colx + c]) >> 1);
-                          break;
+                            Px = lastrow[colx + c] + ((left - lastrow[prev_colx + c]) >> 1);
+                            break;
                         case 7:
-                          Px = (left + lastrow[colx + c]) >> 1;
-                          break;
+                            Px = (left + lastrow[colx + c]) >> 1;
+                            break;
+                        default:
+                            return LJ92_ERROR_CORRUPT;
                     }
                 }
-                
-                diff = nextdiff(self);
-                left = Px + diff;
-                left = (u16) (left%65536);
-                //printf("%d %d %d\n",c,diff,left);
-                int linear;
-                if (self->linearize) {
-                    if (left>self->linlen) return LJ92_ERROR_CORRUPT;
-                    linear = self->linearize[left];
-                } else
-                    linear = left;
 
-                thisrow[colx + c] = left;
-                out[colx + c] = linear; // HACK
-            } // c
-        } // col
+                int diff = nextdiff(self);
+                if (self->entropy_error)
+                    return LJ92_ERROR_CORRUPT;
+                int value = (u16)(Px + diff);
+                int linear;
+                if (output_value(self, value, &linear) != LJ92_ERROR_NONE)
+                    return LJ92_ERROR_CORRUPT;
+                thisrow[colx + c] = (u16)value;
+                out[colx + c] = (u16)linear;
+            }
+        }
 
         u16* temprow = lastrow;
         lastrow = thisrow;
         thisrow = temprow;
-
         out += self->x * self->components + self->skiplen;
-    } // row
-
-    ret = LJ92_ERROR_NONE;
-    return ret;
+    }
+    if (finish_entropy(self) != LJ92_ERROR_NONE)
+        return LJ92_ERROR_CORRUPT;
+    return LJ92_ERROR_NONE;
 }
 
 static int parseImage(ljp* self) {
@@ -623,11 +684,18 @@ static int parseImage(ljp* self) {
         else if (nextMarker == 0xfe)// Comment
             ret = parseBlock(self);
         else if (nextMarker == 0xd9) // End of image
-            break;
+            ret = LJ92_ERROR_CORRUPT;
         else if (nextMarker == 0xda) {
-            self->scanstart = self->ix;
-            ret = LJ92_ERROR_NONE;
+            if (!self->have_huff || !self->have_sof)
+                ret = LJ92_ERROR_CORRUPT;
+            else {
+                self->scanstart = self->ix;
+                ret = LJ92_ERROR_NONE;
+            }
             break;
+        } else if (nextMarker == 0x01 || (nextMarker >= 0xd0 && nextMarker <= 0xd8) ||
+                   nextMarker == 0xdd) {
+            ret = LJ92_ERROR_CORRUPT;
         } else if (nextMarker == -1) {
             ret = LJ92_ERROR_CORRUPT;
             break;
@@ -670,27 +738,39 @@ static void free_memory(ljp* self) {
 int lj92_open(lj92* lj,
               uint8_t* data, int datalen,
               int* width,int* height, int* bitdepth, int* components) {
+    if (lj == NULL)
+        return LJ92_ERROR_BAD_HANDLE;
+    *lj = NULL;
+    if (data == NULL || datalen <= 0 || width == NULL || height == NULL ||
+        bitdepth == NULL || components == NULL)
+        return LJ92_ERROR_CORRUPT;
+
     ljp* self = (ljp*)calloc(1, sizeof(ljp));
-    if (self==NULL) return LJ92_ERROR_NO_MEMORY;
+    if (self == NULL)
+        return LJ92_ERROR_NO_MEMORY;
 
     self->data = (u8*)data;
-    self->dataend = self->data + datalen;
     self->datalen = datalen;
 
     int ret = findSoI(self);
 
     if (ret == LJ92_ERROR_NONE) {
-        u16* rowcache = (u16*)calloc(self->x * self->components * 2, sizeof(u16));
-        if (rowcache == NULL) ret = LJ92_ERROR_NO_MEMORY;
+        size_t row_values = (size_t)self->x * (size_t)self->components;
+        if (row_values > SIZE_MAX / (2 * sizeof(u16)))
+            ret = LJ92_ERROR_CORRUPT;
         else {
-            self->rowcache = rowcache;
-            self->outrow[0] = rowcache;
-            self->outrow[1] = &rowcache[self->x];
+            u16* rowcache = (u16*)calloc(2, row_values * sizeof(u16));
+            if (rowcache == NULL)
+                ret = LJ92_ERROR_NO_MEMORY;
+            else {
+                self->rowcache = rowcache;
+                self->outrow[0] = rowcache;
+                self->outrow[1] = &rowcache[row_values];
+            }
         }
     }
 
-    if (ret != LJ92_ERROR_NONE) { // Failed, clean up
-        *lj = NULL;
+    if (ret != LJ92_ERROR_NONE) {
         free_memory(self);
         free(self);
     } else {
@@ -706,16 +786,20 @@ int lj92_open(lj92* lj,
 int lj92_decode(lj92 lj,
                 uint16_t* target,int writeLength, int skipLength,
                 uint16_t* linearize,int linearizeLength) {
-    int ret = LJ92_ERROR_NONE;
     ljp* self = lj;
-    if (self == NULL) return LJ92_ERROR_BAD_HANDLE;
+    if (self == NULL)
+        return LJ92_ERROR_BAD_HANDLE;
+    if (target == NULL || writeLength < self->x * self->components || skipLength < 0 ||
+        skipLength > INT_MAX - self->x * self->components ||
+        (linearize != NULL && linearizeLength <= 0) ||
+        (linearize == NULL && linearizeLength < 0))
+        return LJ92_ERROR_CORRUPT;
     self->image = target;
     self->writelen = writeLength;
     self->skiplen = skipLength;
     self->linearize = linearize;
     self->linlen = linearizeLength;
-    ret = parseScan(self);
-    return ret;
+    return parseScan(self);
 }
 
 void lj92_close(lj92 lj) {
@@ -751,13 +835,27 @@ static inline int differenceCategory(int32_t diff) {
     return diff ? 32 - __builtin_clz((unsigned)abs(diff)) : 0;
 }
 
+static int encoder_sample(const lje* self, uint16_t input, uint16_t* output) {
+    uint32_t value = input;
+    if (self->delinearize) {
+        if (self->delinearizeLength <= 0 || value >= (uint32_t)self->delinearizeLength)
+            return LJ92_ERROR_TOO_WIDE;
+        value = self->delinearize[value];
+    }
+    uint32_t max_value = self->bitdepth == 16 ? UINT32_C(65536) : (UINT32_C(1) << self->bitdepth);
+    if (value >= max_value)
+        return LJ92_ERROR_TOO_WIDE;
+    *output = (uint16_t)value;
+    return LJ92_ERROR_NONE;
+}
+
 int frequencyScan(lje* self) {
     // Scan through the tile using the standard type 6 prediction
     // Need to cache the previous 2 row in target coordinates because of tiling
     uint16_t* pixel = self->image;
     int pixcount = self->width*self->height;
     int scan = self->readLength;
-    uint16_t* rowcache = (uint16_t*)calloc(1,self->width*4);
+    uint16_t* rowcache = (uint16_t*)calloc(2, (size_t)self->width * sizeof(uint16_t));
     if (!rowcache) return LJ92_ERROR_NO_MEMORY;
     uint16_t* rows[2];
     rows[0] = rowcache;
@@ -769,18 +867,12 @@ int frequencyScan(lje* self) {
     int32_t diff = 0;
     //int maxval = (1 << self->bitdepth);
     while (pixcount--) {
-        uint16_t p = *pixel;
-        /* if (self->delinearize) {
-            if (p>=self->delinearizeLength) {
-                free(rowcache);
-                return LJ92_ERROR_TOO_WIDE;
-            }
-            p = self->delinearize[p];
-        }
-        if (p>=maxval) {
+        uint16_t p;
+        int sample_result = encoder_sample(self, *pixel, &p);
+        if (sample_result != LJ92_ERROR_NONE) {
             free(rowcache);
-            return LJ92_ERROR_TOO_WIDE;
-        } */
+            return sample_result;
+        }
         rows[1][col] = p;
 
         if ((row == 0)&&(col == 0))
@@ -1053,7 +1145,7 @@ int writeBody(lje* self) {
     uint16_t* pixel = self->image;
     int pixcount = self->width*self->height;
     int scan = self->readLength;
-    uint16_t* rowcache = (uint16_t*)calloc(1,self->width*4);
+    uint16_t* rowcache = (uint16_t*)calloc(2, (size_t)self->width * sizeof(uint16_t));
     if (!rowcache) return LJ92_ERROR_NO_MEMORY;
     uint16_t* rows[2];
     rows[0] = rowcache;
@@ -1080,8 +1172,12 @@ int writeBody(lje* self) {
         codes[category].bits = self->huffbits[symbol] + magnitudeBits;
     }
     while (pixcount--) {
-        uint16_t p = *pixel;
-        if (self->delinearize) p = self->delinearize[p];
+        uint16_t p;
+        int sample_result = encoder_sample(self, *pixel, &p);
+        if (sample_result != LJ92_ERROR_NONE) {
+            free(rowcache);
+            return sample_result;
+        }
         rows[1][col] = p;
 
         if ((row == 0)&&(col == 0))
@@ -1145,8 +1241,13 @@ int writeBody(lje* self) {
 int lj92_encode_into(uint16_t *image, int width, int height, int bitdepth,
                      int readLength, int skipLength, uint16_t *delinearize, int delinearizeLength,
                      uint8_t *encoded, int capacity, int *encodedLength) {
+    if (encodedLength != NULL)
+        *encodedLength = 0;
     if (!image || !encoded || !encodedLength || capacity < 66 || width <= 0 || height <= 0 ||
-        width > UINT16_MAX || height > UINT16_MAX || width > INT_MAX / height || bitdepth < 1 || bitdepth > 16)
+        width > UINT16_MAX || height > UINT16_MAX || width > INT_MAX / height || bitdepth < 1 || bitdepth > 16 ||
+        readLength < width || skipLength < 0 || readLength > INT_MAX - skipLength ||
+        (delinearize != NULL && delinearizeLength <= 0) ||
+        (delinearize == NULL && delinearizeLength < 0))
         return LJ92_ERROR_ENCODER;
     lje encoder = {0};
     lje *self = &encoder;
@@ -1183,7 +1284,17 @@ int lj92_encode(uint16_t* image, int width, int height, int bitdepth,
                 int readLength, int skipLength,
                 uint16_t* delinearize,int delinearizeLength,
                 uint8_t** encoded, int* encodedLength) {
-    if (!encoded || width <= 0 || height <= 0 || width > (INT_MAX - 200) / 3 / height) return LJ92_ERROR_ENCODER;
+    if (encoded != NULL)
+        *encoded = NULL;
+    if (encodedLength != NULL)
+        *encodedLength = 0;
+    if (!image || !encoded || !encodedLength || width <= 0 || height <= 0 ||
+        width > UINT16_MAX || height > UINT16_MAX || width > INT_MAX / height ||
+        width > (INT_MAX - 200) / 3 / height || bitdepth < 1 || bitdepth > 16 ||
+        readLength < width || skipLength < 0 || readLength > INT_MAX - skipLength ||
+        (delinearize != NULL && delinearizeLength <= 0) ||
+        (delinearize == NULL && delinearizeLength < 0))
+        return LJ92_ERROR_ENCODER;
     int capacity = width * height * 3 + 200;
     uint8_t *buffer = malloc(capacity);
     if (!buffer) return LJ92_ERROR_NO_MEMORY;

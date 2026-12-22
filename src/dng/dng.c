@@ -1062,7 +1062,8 @@ int dng_decompress_image(uint16_t * output_buffer, uint16_t * input_buffer, size
     int columns, rows, depth, components;
     lj92 decoder_object;
 
-    if (!bpp || bpp > 16 || width <= 0 || height <= 0 || width > INT_MAX / height || input_buffer_size > INT_MAX) return LJ92_ERROR_CORRUPT;
+    if (!output_buffer || !input_buffer || !bpp || bpp > 16 || width <= 0 || height <= 0 ||
+        width > INT_MAX / height || input_buffer_size > INT_MAX) return LJ92_ERROR_CORRUPT;
     int ret = lj92_open(&decoder_object, (uint8_t*)input_buffer, (int)input_buffer_size, &columns, &rows, &depth, &components);
     if(ret != LJ92_ERROR_NONE)
     {
@@ -1093,7 +1094,11 @@ int dng_decompress_image(uint16_t * output_buffer, uint16_t * input_buffer, size
 /* compress input_buffer to LJ92 image */
 int dng_compress_image(uint16_t * output_buffer, uint16_t * input_buffer, size_t * output_buffer_size, int width, int height, uint32_t bpp)
 {
-    if (width <= 0 || height <= 0 || height % 2 || width > INT_MAX / 2 / height) return LJ92_ERROR_ENCODER;
+    if (output_buffer_size != NULL)
+        *output_buffer_size = 0;
+    if (!output_buffer || !input_buffer || !output_buffer_size || !bpp || bpp > 16 ||
+        width <= 0 || height <= 0 || height % 2 || width > INT_MAX / 2 / height)
+        return LJ92_ERROR_ENCODER;
     int length = 0;
     int ret = lj92_encode_into(input_buffer, width * 2, height / 2, (int)bpp, width * height, 0, NULL, 0,
                                (uint8_t *)output_buffer, width * height * 2, &length);

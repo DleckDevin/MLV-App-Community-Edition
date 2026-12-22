@@ -65,6 +65,14 @@ if command -v qmake6 >/dev/null 2>&1; then
         make -j"${JOBS:-2}"
         QT_QPA_PLATFORM=offscreen ./playback-clock-test
     )
+    export_settings_build_dir="$build_dir/qt_export_settings"
+    mkdir -p "$export_settings_build_dir"
+    (
+        cd "$export_settings_build_dir"
+        qmake6 "$root_dir/platform/qt/tests/ExportSettingsDialogTest.pro" CONFIG+=debug
+        make -j"${JOBS:-2}"
+        QT_QPA_PLATFORM=offscreen ./export-settings-dialog-test
+    )
 else
     printf '%s\n' 'SKIP: qmake6 is not installed; Qt session-model test not run.'
 fi

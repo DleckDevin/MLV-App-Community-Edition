@@ -13,7 +13,9 @@
 #include <memory>
 #include <atomic>
 #include <algorithm>
+#include <cmath>
 #include <functional>
+#include <limits>
 #include <vector>
 
 #include <QMessageBox>
@@ -114,6 +116,107 @@ extern const char* camidGetCameraName(uint32_t cameraModel, int camname_type);
 #define SET_ACTIVE_CLIP_IDX(index)   m_pModel->setActiveRow(index)
 #define SESSION_EMPTY                m_pModel->rowCount(QModelIndex())==0
 
+namespace
+{
+static int receiptXmlVersion( const QXmlStreamAttributes &attributes )
+{
+    bool ok = false;
+    const int version = attributes.value( "version" ).toString().toInt( &ok );
+    return ok && version >= 0 ? version : 0;
+}
+
+static QString resolveReceiptPath( const QString &path, const QString &basePath )
+{
+    if( path.isEmpty() || path == QStringLiteral( "No file selected" ) || QDir::isAbsolutePath( path ) ) return path;
+    return QDir( basePath ).absoluteFilePath( path );
+}
+
+static void resolveReceiptPaths( ReceiptSettings *receipt, const QString &basePath )
+{
+    receipt->setDarkFrameFileName( resolveReceiptPath( receipt->darkFrameFileName(), basePath ) );
+    receipt->setLutName( resolveReceiptPath( receipt->lutName(), basePath ) );
+}
+
+static QString portableReceiptPath( const QString &path, const QString &basePath )
+{
+    if( path.isEmpty() || path == QStringLiteral( "No file selected" ) || basePath.isEmpty() ) return path;
+
+    const QString absolutePath = QDir::isAbsolutePath( path )
+        ? QFileInfo( path ).absoluteFilePath()
+        : QDir( basePath ).absoluteFilePath( path );
+    const QString relativePath = QDir::fromNativeSeparators( QDir( basePath ).relativeFilePath( absolutePath ) );
+    if( relativePath != QStringLiteral( ".." ) && !relativePath.startsWith( QStringLiteral( "../" ) ) ) return relativePath;
+    return path;
+}
+
+static ReceiptSettings portableReceipt( ReceiptSettings receipt, const QString &basePath )
+{
+    ReceiptSettings result = receipt;
+    result.setDarkFrameFileName( portableReceiptPath( receipt.darkFrameFileName(), basePath ) );
+    result.setLutName( portableReceiptPath( receipt.lutName(), basePath ) );
+    return result;
+}
+
+QString readStringSetting( const QSettings &settings, const QString &key, const QString &defaultValue )
+{
+    const QString value = settings.value( key ).toString();
+    return value.isEmpty() ? defaultValue : value;
+}
+
+bool readBoolSetting( const QSettings &settings, const QString &key, bool defaultValue )
+{
+    const QString value = settings.value( key ).toString().trimmed().toLower();
+    if( value == QStringLiteral( "true" ) || value == QStringLiteral( "yes" ) || value == QStringLiteral( "on" ) || value == QStringLiteral( "1" ) ) return true;
+    if( value == QStringLiteral( "false" ) || value == QStringLiteral( "no" ) || value == QStringLiteral( "off" ) || value == QStringLiteral( "0" ) ) return false;
+    return defaultValue;
+}
+
+uint readUnsignedSetting( const QSettings &settings, const QString &key, uint defaultValue, uint minimum, uint maximum )
+{
+    bool ok = false;
+    const QVariant value = settings.value( key );
+    uint parsed = value.toString().toUInt( &ok );
+    if( !ok ) parsed = value.toUInt( &ok );
+    if( !ok ) return defaultValue;
+    return qBound( minimum, parsed, maximum );
+}
+
+int readIntegerSetting( const QSettings &settings, const QString &key, int defaultValue, int minimum, int maximum )
+{
+    bool ok = false;
+    const QVariant value = settings.value( key );
+    int parsed = value.toString().toInt( &ok );
+    if( !ok ) parsed = value.toInt( &ok );
+    if( !ok ) return defaultValue;
+    return qBound( minimum, parsed, maximum );
+}
+
+double readDoubleSetting( const QSettings &settings, const QString &key, double defaultValue, double minimum, double maximum )
+{
+    bool ok = false;
+    const QVariant value = settings.value( key );
+    double parsed = value.toString().toDouble( &ok );
+    if( !ok ) parsed = value.toDouble( &ok );
+    if( !ok || !std::isfinite( parsed ) ) return defaultValue;
+    return qBound( minimum, parsed, maximum );
+}
+
+uint8_t *allocateRawImage( mlvObject_t *video )
+{
+    if( !video ) return nullptr;
+
+    const uint64_t width = getMlvWidth( video );
+    const uint64_t height = getMlvHeight( video );
+    const uint64_t maximumSize = static_cast<uint64_t>( std::numeric_limits<size_t>::max() );
+    if( !width || !height || width > maximumSize / height ) return nullptr;
+
+    const uint64_t pixelCount = width * height;
+    if( pixelCount > maximumSize / 3U ) return nullptr;
+
+    return static_cast<uint8_t *>( malloc( static_cast<size_t>( pixelCount * 3U ) ) );
+}
+}
+
 #if defined(Q_OS_MAC) || defined(__APPLE__)
 static QString appleScriptPathLiteral( const QString &path )
 {
@@ -199,39 +302,30 @@ MainWindow::MainWindow(int &argc, char **argv, QWidget *parent) :
 
     m_pExportedFramesArray = NULL;
 
-    //"Open with" for Windows or scripts
-    if( argc > 1 )
+    QStringList startupFiles;
+    for( int argumentIndex = 1; argumentIndex < argc; ++argumentIndex )
     {
-        QString fileName = QString( "%1" ).arg( argv[1] );
-        //Exit if not an MLV file or aborted
-        if( QFile(fileName).exists() && fileName.endsWith( ".mlv", Qt::CaseInsensitive ) )
-        {
-            importNewMlv( fileName );
-            //Show last imported file
-            if( SESSION_CLIP_COUNT ) showFileInEditor( SESSION_CLIP_COUNT - 1 );
-        }
-        else if( QFile(fileName).exists() && fileName.endsWith( ".masxml", Qt::CaseInsensitive ) )
-        {
-            if( SESSION_CLIP_COUNT && askToSaveCurrentSession() ) return;
+        const QString argument = QString::fromLocal8Bit( argv[argumentIndex] );
+        if( argument.isEmpty() || argument.startsWith( '-' ) ) continue;
 
-            m_inOpeningProcess = true;
-            if( !openSession( fileName ) ) { m_inOpeningProcess = false; return; }
-            //Show last imported file
-            if( SESSION_CLIP_COUNT ) showFileInEditor( SESSION_CLIP_COUNT - 1 );
-            m_inOpeningProcess = false;
-            selectDebayerAlgorithm();
-        }
-        else if( QFile(fileName).exists() && fileName.endsWith( ".command", Qt::CaseInsensitive ) )
+        const QFileInfo fileInfo( argument );
+        if( !fileInfo.exists() || !fileInfo.isFile() )
         {
-            if( m_pScripting->installScript( fileName ) )
-                QMessageBox::information( this, APPNAME, tr( "Installation of script %1 successful." ).arg( QFileInfo( fileName ).fileName() ) );
+            qWarning() << "Ignoring missing startup file:" << argument;
+            continue;
         }
-        else if( QFile(fileName).exists() && fileName.endsWith( ".fpm", Qt::CaseInsensitive ) )
+
+        const QString suffix = fileInfo.suffix().toLower();
+        if( suffix != QStringLiteral( "mlv" ) && suffix != QStringLiteral( "mcraw" ) &&
+            suffix != QStringLiteral( "masxml" ) && suffix != QStringLiteral( "command" ) &&
+            suffix != QStringLiteral( "fpm" ) )
         {
-            if( FpmInstaller::installFpm( fileName ) )
-                QMessageBox::information( this, APPNAME, tr( "Installation of focus pixel map %1 successful." ).arg( QFileInfo( fileName ).fileName() ) );
+            qWarning() << "Ignoring unsupported startup file:" << argument;
+            continue;
         }
+        startupFiles.append( fileInfo.absoluteFilePath() );
     }
+    if( !startupFiles.isEmpty() ) openMlvSet( startupFiles );
 
     //Update check, if autocheck enabled, once a day
     QSettings set( QSettings::UserScope, "magiclantern.MLVApp", "MLVApp" );
@@ -249,23 +343,53 @@ MainWindow::MainWindow(int &argc, char **argv, QWidget *parent) :
     //ui->comboBoxProcessingGamut->setVisible( false );
     ui->label_TonemappingFunction->setVisible( false );
     ui->comboBoxTonemapFct->setVisible( false );
+
+    QSettings settings( QSettings::UserScope, "magiclantern.MLVApp", "MLVApp" );
+    const QByteArray windowState = settings.value( "mainWindowState" ).toByteArray();
+    if( !windowState.isEmpty() && !restoreState( windowState, 1 ) )
+        qWarning() << "Ignoring invalid main window state";
 }
 
 //Destructor
 MainWindow::~MainWindow()
 {
-    if( !m_cdngStagingPath.isEmpty() ) QDir( m_cdngStagingPath ).removeRecursively();
+    if( m_pAudioPlayback ) m_pAudioPlayback->resetAudioEngine();
     killTimer( m_timerId );
     killTimer( m_timerCacheId );
 
-    //End Render Thread
     m_frameStillDrawing = false;
-    disconnect( m_pRenderThread, SIGNAL(frameReady()), this, SLOT(drawFrameReady()) );
-    m_pRenderThread->stop();
-    while( !m_pRenderThread->isFinished() ) QThread::msleep( 1 );
-    delete m_pRenderThread;
+    if( m_pRenderThread )
+    {
+        disconnect( m_pRenderThread, SIGNAL(frameReady()), this, SLOT(drawFrameReady()) );
+        m_pRenderThread->stop();
+        if( !m_pRenderThread->wait() ) qWarning() << "Render thread did not stop cleanly";
+        delete m_pRenderThread;
+        m_pRenderThread = nullptr;
+    }
 
-    //Save settings
+    if( m_pMlvObject )
+    {
+        freeMlvObject( m_pMlvObject );
+        m_pMlvObject = nullptr;
+    }
+    if( m_pRawImage )
+    {
+        free( m_pRawImage );
+        m_pRawImage = nullptr;
+    }
+    if( m_pProcessingObject )
+    {
+        freeProcessingObject( m_pProcessingObject );
+        m_pProcessingObject = nullptr;
+    }
+
+    if( !m_cdngStagingPath.isEmpty() )
+    {
+        if( !QDir( m_cdngStagingPath ).removeRecursively() )
+            qWarning() << "Could not remove temporary export directory:" << m_cdngStagingPath;
+        m_cdngStagingPath.clear();
+    }
+
     writeSettings();
     delete m_pScripting;
     delete m_pReceiptClipboard;
@@ -693,7 +817,7 @@ int MainWindow::openMlvForPreview(QString fileName)
     int mlvErr = MLV_ERR_NONE;
     char mlvErrMsg[256] = { 0 };
 
-    mlvObject_t * new_MlvObject;
+    mlvObject_t * new_MlvObject = nullptr;
 
     if (fileName.endsWith( ".mcraw", Qt::CaseInsensitive))
     {
@@ -714,11 +838,21 @@ int MainWindow::openMlvForPreview(QString fileName)
 #endif
     }
 
-    if( mlvErr )
+    if( mlvErr || !new_MlvObject )
     {
-        QMessageBox::critical( this, tr( "MLV Error" ), tr( "%1" ).arg( mlvErrMsg ), QMessageBox::Cancel, QMessageBox::Cancel );
+        const QString error = mlvErrMsg[0] ? QString::fromLocal8Bit( mlvErrMsg ) : tr( "Could not open the clip." );
+        QMessageBox::critical( this, tr( "MLV Error" ), error, QMessageBox::Cancel, QMessageBox::Cancel );
+        if( new_MlvObject ) freeMlvObject( new_MlvObject );
+        return mlvErr ? mlvErr : MLV_ERR_IO;
+    }
+
+    uint8_t *newRawImage = allocateRawImage( new_MlvObject );
+    if( !newRawImage )
+    {
+        QMessageBox::critical( this, tr( "MLV Error" ), tr( "Not enough memory is available for the clip preview." ),
+                               QMessageBox::Cancel, QMessageBox::Cancel );
         freeMlvObject( new_MlvObject );
-        return mlvErr;
+        return MLV_ERR_IO;
     }
 
     //disable drawing and kill old timer and old WaveFormMonitor
@@ -751,9 +885,8 @@ int MainWindow::openMlvForPreview(QString fileName)
     /* Tell it how many cores we have so it can be optimal */
     setMlvCpuCores( m_pMlvObject, QThread::idealThreadCount() );
 
-    int imageSize = getMlvWidth( m_pMlvObject ) * getMlvHeight( m_pMlvObject ) * 3;
     if( m_pRawImage ) free( m_pRawImage );
-    m_pRawImage = ( uint8_t* )malloc( imageSize );
+    m_pRawImage = newRawImage;
 
     m_fileLoaded = true;
 
@@ -861,7 +994,7 @@ int MainWindow::openMlv( QString fileName )
     int mlvErr = MLV_ERR_NONE;
     char mlvErrMsg[256] = { 0 };
 
-    mlvObject_t * new_MlvObject;
+    mlvObject_t * new_MlvObject = nullptr;
 
     if (fileName.endsWith( ".mcraw", Qt::CaseInsensitive))
     {
@@ -880,11 +1013,21 @@ int MainWindow::openMlv( QString fileName )
 #endif
     }
 
-    if( mlvErr )
+    if( mlvErr || !new_MlvObject )
     {
-        QMessageBox::critical( this, tr( "MLV Error" ), tr( "%1" ).arg( mlvErrMsg ), QMessageBox::Cancel, QMessageBox::Cancel );
+        const QString error = mlvErrMsg[0] ? QString::fromLocal8Bit( mlvErrMsg ) : tr( "Could not open the clip." );
+        QMessageBox::critical( this, tr( "MLV Error" ), error, QMessageBox::Cancel, QMessageBox::Cancel );
+        if( new_MlvObject ) freeMlvObject( new_MlvObject );
+        return mlvErr ? mlvErr : MLV_ERR_IO;
+    }
+
+    uint8_t *newRawImage = allocateRawImage( new_MlvObject );
+    if( !newRawImage )
+    {
+        QMessageBox::critical( this, tr( "MLV Error" ), tr( "Not enough memory is available for the clip." ),
+                               QMessageBox::Cancel, QMessageBox::Cancel );
         freeMlvObject( new_MlvObject );
-        return mlvErr;
+        return MLV_ERR_IO;
     }
 
     //Set window title to filename
@@ -922,10 +1065,8 @@ int MainWindow::openMlv( QString fileName )
     /* Tell it how many cores we have so it can be optimal */
     setMlvCpuCores( m_pMlvObject, QThread::idealThreadCount() );
 
-    //Adapt the RawImage to actual size
-    int imageSize = getMlvWidth( m_pMlvObject ) * getMlvHeight( m_pMlvObject ) * 3;
     if( m_pRawImage ) free( m_pRawImage );
-    m_pRawImage = ( uint8_t* )malloc( imageSize );
+    m_pRawImage = newRawImage;
 
     //Init Render Thread
     m_pRenderThread->init( m_pMlvObject, m_pRawImage );
@@ -1546,12 +1687,11 @@ void MainWindow::initGui( void )
 //Initialize the library
 void MainWindow::initLib( void )
 {
-    //Get the amount of RAM
-    uint32_t maxRam = getMemorySize() / 1024 / 1024;
-    /* Limit frame cache to suitable amount of RAM (~33% at 8GB and below, ~50% at 16GB, then up and up) */
-    if (maxRam < 7500) m_cacheSizeMB = maxRam * 0.33;
-    else m_cacheSizeMB = (uint32_t)(0.66666f * (float)(maxRam - 4000));
-    //qDebug() << "Set m_cacheSizeMB to:" << m_cacheSizeMB << "MB of" << maxRam << "MB of total Memory";
+    const uint64_t maxRamMB = getMemorySize() / ( 1024ULL * 1024ULL );
+    uint64_t cacheSizeMB = 0;
+    if( maxRamMB < 7500ULL ) cacheSizeMB = maxRamMB / 3ULL;
+    else cacheSizeMB = ( maxRamMB - 4000ULL ) * 2ULL / 3ULL;
+    m_cacheSizeMB = static_cast<uint32_t>( qMin<uint64_t>( cacheSizeMB, std::numeric_limits<uint32_t>::max() ) );
 
     /* Initialise the MLV object so it is actually useful */
     m_pMlvObject = initMlvObject();
@@ -1584,23 +1724,25 @@ void MainWindow::initLib( void )
 void MainWindow::readSettings()
 {
     QSettings set( QSettings::UserScope, "magiclantern.MLVApp", "MLVApp" );
-    restoreGeometry( set.value( "mainWindowGeometry" ).toByteArray() );
-    //restoreState( set.value( "mainWindowState" ).toByteArray() ); // create docks, toolbars, etc...
-    if( set.value( "dragFrameMode", true ).toBool() ) ui->actionDropFrameMode->setChecked( true );
-    if( set.value( "audioOutput", true ).toBool() ) ui->actionAudioOutput->setChecked( true );
-    if( set.value( "zebras", false ).toBool() ) ui->actionShowZebras->setChecked( true );
-    ui->actionFastOpen->setChecked( set.value( "fastOpen", true ).toBool() );
-    m_lastExportPath = set.value( "lastExportPath", QDir::homePath() ).toString();
-    m_lastMlvOpenFileName = set.value( "lastMlvFileName", QDir::homePath() ).toString();
-    m_lastSessionFileName = set.value( "lastSessionFileName", QDir::homePath() ).toString();
-    m_lastReceiptFileName = set.value( "lastReceiptFileName", QDir::homePath() ).toString();
-    m_lastDarkframeFileName = set.value( "lastDarkframeFileName", QDir::homePath() ).toString();
-    m_externalApplicationName = set.value( "externalAppName", QString( "" ) ).toString();
-    m_lastLutFileName = set.value( "lastLutFile", QDir::homePath() ).toString();
-    m_codecProfile = set.value( "codecProfile", 4 ).toUInt();
-    m_codecOption = set.value( "codecOption", 0 ).toUInt();
-    m_exportDebayerMode = set.value( "exportDebayerMode", 4 ).toUInt();
-    m_previewMode = set.value( "previewMode", 1 ).toUInt();
+
+    const QByteArray geometry = set.value( "mainWindowGeometry" ).toByteArray();
+    if( !geometry.isEmpty() && !restoreGeometry( geometry ) ) qWarning() << "Ignoring invalid main window geometry";
+
+    ui->actionDropFrameMode->setChecked( readBoolSetting( set, "dragFrameMode", true ) );
+    ui->actionAudioOutput->setChecked( readBoolSetting( set, "audioOutput", true ) );
+    ui->actionShowZebras->setChecked( readBoolSetting( set, "zebras", false ) );
+    ui->actionFastOpen->setChecked( readBoolSetting( set, "fastOpen", true ) );
+    m_lastExportPath = readStringSetting( set, "lastExportPath", QDir::homePath() );
+    m_lastMlvOpenFileName = readStringSetting( set, "lastMlvFileName", QDir::homePath() );
+    m_lastSessionFileName = readStringSetting( set, "lastSessionFileName", QDir::homePath() );
+    m_lastReceiptFileName = readStringSetting( set, "lastReceiptFileName", QDir::homePath() );
+    m_lastDarkframeFileName = readStringSetting( set, "lastDarkframeFileName", QDir::homePath() );
+    m_externalApplicationName = set.value( "externalAppName" ).toString();
+    m_lastLutFileName = readStringSetting( set, "lastLutFile", QDir::homePath() );
+    m_codecProfile = static_cast<uint8_t>( readUnsignedSetting( set, "codecProfile", CODEC_PRORES4444, CODEC_PRORES422PROXY, CODEC_AUDIO_ONLY ) );
+    m_codecOption = static_cast<uint8_t>( readUnsignedSetting( set, "codecOption", 0, 0, 9 ) );
+    m_exportDebayerMode = static_cast<uint8_t>( readUnsignedSetting( set, "exportDebayerMode", 4, 0, 4 ) );
+    m_previewMode = static_cast<uint8_t>( readUnsignedSetting( set, "previewMode", 1, 0, 4 ) );
     switch( m_previewMode )
     {
     case 0:
@@ -1625,43 +1767,43 @@ void MainWindow::readSettings()
         break;
     }
     ui->actionCaching->setChecked( false );
-    m_resizeFilterEnabled = set.value( "resizeEnable", false ).toBool();
-    m_resizeWidth = set.value( "resizeWidth", 1920 ).toUInt();
-    m_resizeHeight = set.value( "resizeHeight", 1080 ).toUInt();
-    m_resizeFilterHeightLocked = set.value( "resizeLockHeight", false ).toBool();
-    m_smoothFilterSetting = set.value( "smoothEnabled", 0 ).toUInt();
-    m_hdrExport = set.value( "hdrExport", false ).toBool();
-    m_fpsOverride = set.value( "fpsOverride", false ).toBool();
-    m_frameRate = set.value( "frameRate", 25 ).toDouble();
-    m_audioExportEnabled = set.value( "audioExportEnabled", true ).toBool();
-    ui->groupBoxRawCorrection->setChecked( set.value( "expandedRawCorrection", false ).toBool() );
-    ui->groupBoxCutInOut->setChecked( set.value( "expandedCutInOut", false ).toBool() );
-    ui->groupBoxDebayer->setChecked( set.value( "expandedDebayer", true ).toBool() );
-    ui->groupBoxProfiles->setChecked( set.value( "expandedProfiles", true ).toBool() );
-    ui->groupBoxProcessing->setChecked( set.value( "expandedProcessing", true ).toBool() );
-    ui->groupBoxDetails->setChecked( set.value( "expandedDetails", false ).toBool() );
-    ui->groupBoxHsl->setChecked( set.value( "expandedHsl", false ).toBool() );
-    ui->groupBoxToning->setChecked( set.value( "expandedToning", false ).toBool() );
-    ui->groupBoxColorWheels->setChecked( set.value( "expandedColorWheels", false ).toBool() );
-    ui->groupBoxLut->setChecked( set.value( "expandedLut", false ).toBool() );
-    ui->groupBoxFilter->setChecked( set.value( "expandedFilter", false ).toBool() );
-    ui->groupBoxVignette->setChecked( set.value( "expandedVignette", false ).toBool() );
-    ui->groupBoxLinearGradient->setChecked( set.value( "expandedLinGradient", false ).toBool() );
-    ui->groupBoxTransformation->setChecked( set.value( "expandedTransformation", false ).toBool() );
-    ui->actionCreateMappFiles->setChecked( set.value( "createMappFiles", false ).toBool() );
-    m_timeCodePosition = set.value( "tcPos", 1 ).toUInt();
-    ui->actionAutoCheckForUpdates->setChecked( set.value( "autoUpdateCheck", true ).toBool() );
-    ui->actionPlaybackPosition->setChecked( set.value( "rememberPlaybackPos", false ).toBool() );
-    resizeDocks({ui->dockWidgetEdit}, {set.value( "dockEditSize", 212 ).toInt()}, Qt::Horizontal);
-    resizeDocks({ui->dockWidgetSession}, {set.value( "dockSessionSize", 170 ).toInt()}, Qt::Horizontal);
-    resizeDocks({ui->dockWidgetSession}, {set.value( "dockSessionSize", 130 ).toInt()}, Qt::Vertical);
-    m_pRecentFilesMenu->restoreState( set.value("recentSessions").toByteArray() );
-    ui->actionAskForSavingOnQuit->setChecked( set.value( "askForSavingOnQuit", true ).toBool() );
-    ui->actionNotificationExportFinished->setChecked( set.value( "notificationExportFinished", true ).toBool() );
-    ui->actionBetterResizer->setChecked( set.value( "betterResizerViewer", false ).toBool() );
-    m_defaultReceiptFileName = set.value( "defaultReceiptFileName", QDir::homePath() ).toString();
-    ui->actionUseDefaultReceipt->setChecked( set.value( "defaultReceiptEnabled", false ).toBool() );
-    int themeId = set.value( "themeId", 1 ).toInt();
+    m_resizeFilterEnabled = readBoolSetting( set, "resizeEnable", false );
+    m_resizeWidth = static_cast<uint16_t>( readUnsignedSetting( set, "resizeWidth", 1920, 100, 10000 ) );
+    m_resizeHeight = static_cast<uint16_t>( readUnsignedSetting( set, "resizeHeight", 1080, 100, 10000 ) );
+    m_resizeFilterHeightLocked = readBoolSetting( set, "resizeLockHeight", false );
+    m_smoothFilterSetting = static_cast<uint8_t>( readUnsignedSetting( set, "smoothEnabled", 0, 0, 4 ) );
+    m_hdrExport = readBoolSetting( set, "hdrExport", false );
+    m_fpsOverride = readBoolSetting( set, "fpsOverride", false );
+    m_frameRate = readDoubleSetting( set, "frameRate", 25.0, 1.0, 60.0 );
+    m_audioExportEnabled = readBoolSetting( set, "audioExportEnabled", true );
+    ui->groupBoxRawCorrection->setChecked( readBoolSetting( set, "expandedRawCorrection", false ) );
+    ui->groupBoxCutInOut->setChecked( readBoolSetting( set, "expandedCutInOut", false ) );
+    ui->groupBoxDebayer->setChecked( readBoolSetting( set, "expandedDebayer", true ) );
+    ui->groupBoxProfiles->setChecked( readBoolSetting( set, "expandedProfiles", true ) );
+    ui->groupBoxProcessing->setChecked( readBoolSetting( set, "expandedProcessing", true ) );
+    ui->groupBoxDetails->setChecked( readBoolSetting( set, "expandedDetails", false ) );
+    ui->groupBoxHsl->setChecked( readBoolSetting( set, "expandedHsl", false ) );
+    ui->groupBoxToning->setChecked( readBoolSetting( set, "expandedToning", false ) );
+    ui->groupBoxColorWheels->setChecked( readBoolSetting( set, "expandedColorWheels", false ) );
+    ui->groupBoxLut->setChecked( readBoolSetting( set, "expandedLut", false ) );
+    ui->groupBoxFilter->setChecked( readBoolSetting( set, "expandedFilter", false ) );
+    ui->groupBoxVignette->setChecked( readBoolSetting( set, "expandedVignette", false ) );
+    ui->groupBoxLinearGradient->setChecked( readBoolSetting( set, "expandedLinGradient", false ) );
+    ui->groupBoxTransformation->setChecked( readBoolSetting( set, "expandedTransformation", false ) );
+    ui->actionCreateMappFiles->setChecked( readBoolSetting( set, "createMappFiles", false ) );
+    m_timeCodePosition = static_cast<uint8_t>( readUnsignedSetting( set, "tcPos", 1, 0, 1 ) );
+    ui->actionAutoCheckForUpdates->setChecked( readBoolSetting( set, "autoUpdateCheck", true ) );
+    ui->actionPlaybackPosition->setChecked( readBoolSetting( set, "rememberPlaybackPos", false ) );
+    resizeDocks( {ui->dockWidgetEdit}, {readIntegerSetting( set, "dockEditSize", 212, 50, 10000)}, Qt::Horizontal );
+    resizeDocks( {ui->dockWidgetSession}, {readIntegerSetting( set, "dockSessionSize", 170, 50, 10000)}, Qt::Horizontal );
+    resizeDocks( {ui->dockWidgetSession}, {readIntegerSetting( set, "dockSessionSize", 130, 50, 10000)}, Qt::Vertical );
+    m_pRecentFilesMenu->restoreState( set.value( "recentSessions" ).toByteArray() );
+    ui->actionAskForSavingOnQuit->setChecked( readBoolSetting( set, "askForSavingOnQuit", true ) );
+    ui->actionNotificationExportFinished->setChecked( readBoolSetting( set, "notificationExportFinished", true ) );
+    ui->actionBetterResizer->setChecked( readBoolSetting( set, "betterResizerViewer", false ) );
+    m_defaultReceiptFileName = readStringSetting( set, "defaultReceiptFileName", QDir::homePath() );
+    ui->actionUseDefaultReceipt->setChecked( readBoolSetting( set, "defaultReceiptEnabled", false ) );
+    const int themeId = readIntegerSetting( set, "themeId", 1, 0, 1 );
     if( themeId == 0 )
     {
         ui->actionDarkThemeStandard->setChecked( true );
@@ -1672,9 +1814,9 @@ void MainWindow::readSettings()
         ui->actionDarkThemeModern->setChecked( true );
         on_actionDarkThemeModern_triggered( true );
     }
-    ui->graphicsView->setBackgroundBrush( QBrush( QColor( set.value( "backgroundcolorR", 0 ).toUInt(),
-                                                          set.value( "backgroundcolorG", 0 ).toUInt(),
-                                                          set.value( "backgroundcolorB", 0 ).toUInt() ), Qt::SolidPattern ) );
+    ui->graphicsView->setBackgroundBrush( QBrush( QColor( readUnsignedSetting( set, "backgroundcolorR", 0, 0, 255 ),
+                                                          readUnsignedSetting( set, "backgroundcolorG", 0, 0, 255 ),
+                                                          readUnsignedSetting( set, "backgroundcolorB", 0, 0, 255 ) ), Qt::SolidPattern ) );
 }
 
 //Save some settings to registry
@@ -1682,7 +1824,7 @@ void MainWindow::writeSettings()
 {
     QSettings set( QSettings::UserScope, "magiclantern.MLVApp", "MLVApp" );
     set.setValue( "mainWindowGeometry", saveGeometry() );
-    //set.setValue( "mainWindowState", saveState() ); // docks, toolbars, etc...
+    set.setValue( "mainWindowState", saveState( 1 ) );
     set.setValue( "dragFrameMode", ui->actionDropFrameMode->isChecked() );
     set.setValue( "audioOutput", ui->actionAudioOutput->isChecked() );
     set.setValue( "zebras", ui->actionShowZebras->isChecked() );
@@ -1741,6 +1883,8 @@ void MainWindow::writeSettings()
     set.setValue( "backgroundcolorR", backgroundColor.red() );
     set.setValue( "backgroundcolorG", backgroundColor.green() );
     set.setValue( "backgroundcolorB", backgroundColor.blue() );
+    set.sync();
+    if( set.status() != QSettings::NoError ) qWarning() << "Could not save application settings:" << set.status();
 }
 
 int MainWindow::confirmAbort( void )
@@ -3950,6 +4094,12 @@ bool MainWindow::openSession(QString fileNameSession)
         return false;
     }
     const QByteArray contents = file.readAll();
+    QString xmlError;
+    if( !ReceiptSettings::validateXml( contents, true, &xmlError ) )
+    {
+        QMessageBox::critical( this, tr( "Open Session" ), tr( "Invalid session file: %1\n%2" ).arg( fileNameSession, xmlError ) );
+        return false;
+    }
     QXmlStreamReader validation( contents );
     bool valid = validation.readNextStartElement() && validation.name() == QString( "mlv_files" );
     const int version = validation.attributes().value( "version" ).toInt();
@@ -4001,14 +4151,17 @@ bool MainWindow::openSession(QString fileNameSession)
                 if( Rxml.isStartElement() && Rxml.name() == QString( "clip" ) )
                 {
                     //qDebug() << "Clip!" << Rxml.attributes().at(0).name() << Rxml.attributes().at(0).value();
+                    const QString sessionDirectory = QFileInfo( fileNameSession ).absolutePath();
                     QString fileName = Rxml.attributes().value( "file" ).toString();
+                    if( !QDir::isAbsolutePath( fileName ) )
+                        fileName = QDir( sessionDirectory ).absoluteFilePath( fileName );
                     //If file is not there, search at alternative relative path for file
                     if( !QFile( fileName ).exists() )
                     {
                         if( !Rxml.attributes().value( "relative" ).isEmpty() )
                         {
                             QString relativeName = Rxml.attributes().value( "relative" ).toString();
-                            fileName = QDir( QFileInfo( fileNameSession ).path() ).filePath( relativeName );
+                            fileName = QDir( sessionDirectory ).absoluteFilePath( relativeName );
                         }
                     }
 
@@ -4075,6 +4228,7 @@ bool MainWindow::openSession(QString fileNameSession)
                         SESSION_LAST_CLIP->setMark( mark );
 
                         readXmlElementsFromFile( &Rxml, SESSION_LAST_CLIP, versionMasxml );
+                        resolveReceiptPaths( SESSION_LAST_CLIP, QFileInfo( fileNameSession ).absolutePath() );
 
                         // Exposure correction for Dual ISO previews
                         const int exposure = SESSION_LAST_CLIP->exposure();
@@ -4150,7 +4304,6 @@ bool MainWindow::saveSession(QString fileName)
     };
     if( !file.open(QIODevice::WriteOnly | QIODevice::Unbuffered) ) return saveFailed();
 
-    //Save slider receipt
     setReceipt( ACTIVE_RECEIPT );
 
     QByteArray contents;
@@ -4167,7 +4320,8 @@ bool MainWindow::saveSession(QString fileName)
         xmlWriter.writeAttribute( "file", GET_CLIP(i)->getPath() );
         xmlWriter.writeAttribute( "relative", QDir( QFileInfo( fileName ).path() ).relativeFilePath( GET_CLIP(i)->getPath() ) );
         xmlWriter.writeAttribute( "mark", QString( "%1" ).arg( GET_RECEIPT(i)->mark() ) );
-        writeXmlElementsToFile( &xmlWriter, GET_RECEIPT(i) );
+        ReceiptSettings serializedReceipt = portableReceipt( *GET_RECEIPT(i), QFileInfo( fileName ).absolutePath() );
+        writeXmlElementsToFile( &xmlWriter, &serializedReceipt );
         xmlWriter.writeEndElement();
     }
     xmlWriter.writeEndElement();
@@ -4186,40 +4340,32 @@ void MainWindow::resetReceiptWithDefault( ReceiptSettings *receipt )
 {
     if( !QFileInfo( m_defaultReceiptFileName ).exists() )
     {
-        ui->actionUseDefaultReceipt->setChecked( false ); //File doesn't exist, so uncheck the option
+        ui->actionUseDefaultReceipt->setChecked( false );
         return;
     }
 
-    //Open a XML stream for the file
-    QXmlStreamReader Rxml;
     QFile file( m_defaultReceiptFileName );
-    if( !file.open(QIODevice::ReadOnly | QFile::Text) )
+    if( !file.open( QIODevice::ReadOnly | QFile::Text ) )
     {
+        ui->actionUseDefaultReceipt->setChecked( false );
+        QMessageBox::warning( this, APPNAME, tr( "Cannot load default receipt: %1" ).arg( file.errorString() ) );
+        return;
+    }
+    const QByteArray contents = file.readAll();
+    QString xmlError;
+    if( file.error() != QFile::NoError || !ReceiptSettings::validateXml( contents, false, &xmlError ) )
+    {
+        ui->actionUseDefaultReceipt->setChecked( false );
+        QMessageBox::warning( this, APPNAME, tr( "Cannot load default receipt: %1" ).arg( xmlError.isEmpty() ? file.errorString() : xmlError ) );
         return;
     }
 
-    //Version of settings (values may be interpreted differently)
-    int versionReceipt = 0;
+    QXmlStreamReader Rxml( contents );
+    if( !Rxml.readNextStartElement() ) return;
+    *receipt = ReceiptSettings();
+    readXmlElementsFromFile( &Rxml, receipt, receiptXmlVersion( Rxml.attributes() ) );
+    resolveReceiptPaths( receipt, QFileInfo( m_defaultReceiptFileName ).absolutePath() );
 
-    //Parse
-    Rxml.setDevice(&file);
-    while( !Rxml.atEnd() )
-    {
-        Rxml.readNext();
-        if( Rxml.isStartElement() && Rxml.name() == QString( "receipt" ) )
-        {
-            //Read version string, if there is one
-            if( Rxml.attributes().size() != 0 )
-            {
-                //qDebug() << "masxmlVersion" << Rxml.attributes().at(0).value().toInt();
-                versionReceipt = Rxml.attributes().value( "version" ).toInt();
-            }
-            readXmlElementsFromFile( &Rxml, receipt, versionReceipt );
-        }
-    }
-    file.close();
-
-    //Never change RAW Black and White Level, reset CutIn/Out
     receipt->setRawWhite( -1 );
     receipt->setRawBlack( -1 );
     receipt->setCutIn( 1 );
@@ -4229,51 +4375,42 @@ void MainWindow::resetReceiptWithDefault( ReceiptSettings *receipt )
 //Imports and sets slider settings from a file to the sliders
 void MainWindow::on_actionImportReceipt_triggered()
 {
-    //Stop playback if active
     ui->actionPlay->setChecked( false );
-
-    //If no clip loaded, abort
     if( SESSION_EMPTY ) return;
 
     QString path = QFileInfo( m_lastReceiptFileName ).absolutePath();
     QString fileName = QFileDialog::getOpenFileName(this,
                                            tr("Open MLV App Receipt Xml"), path,
                                            tr("MLV App Receipt Xml files (*.marxml)"));
+    if( fileName.isEmpty() ) return;
 
-    //Abort selected
-    if( fileName.size() == 0 ) return;
-    m_lastReceiptFileName = fileName;
-
-    //Open a XML stream for the file
-    QXmlStreamReader Rxml;
-    QFile file(fileName);
-    if( !file.open(QIODevice::ReadOnly | QFile::Text) )
+    QFile file( fileName );
+    if( !file.open( QIODevice::ReadOnly | QFile::Text ) )
     {
+        QMessageBox::warning( this, APPNAME, tr( "Could not open receipt: %1" ).arg( file.errorString() ) );
+        return;
+    }
+    const QByteArray contents = file.readAll();
+    QString xmlError;
+    if( file.error() != QFile::NoError || !ReceiptSettings::validateXml( contents, false, &xmlError ) )
+    {
+        QMessageBox::warning( this, APPNAME, tr( "Invalid receipt file: %1" ).arg( xmlError.isEmpty() ? file.errorString() : xmlError ) );
         return;
     }
 
-    //Version of settings (values may be interpreted differently)
-    int versionReceipt = 0;
-
-    //Parse
-    Rxml.setDevice(&file);
-    while( !Rxml.atEnd() )
+    QXmlStreamReader Rxml( contents );
+    if( !Rxml.readNextStartElement() ) return;
+    *m_pReceiptClipboard = ReceiptSettings();
+    readXmlElementsFromFile( &Rxml, m_pReceiptClipboard, receiptXmlVersion( Rxml.attributes() ) );
+    resolveReceiptPaths( m_pReceiptClipboard, QFileInfo( fileName ).absolutePath() );
+    if( Rxml.hasError() )
     {
-        Rxml.readNext();
-        if( Rxml.isStartElement() && Rxml.name() == QString( "receipt" ) )
-        {
-            //Read version string, if there is one
-            if( Rxml.attributes().size() != 0 )
-            {
-                //qDebug() << "masxmlVersion" << Rxml.attributes().at(0).value().toInt();
-                versionReceipt = Rxml.attributes().value( "version" ).toInt();
-            }
-            readXmlElementsFromFile( &Rxml, m_pReceiptClipboard, versionReceipt );
-        }
+        QMessageBox::warning( this, APPNAME, tr( "Invalid receipt file: %1" ).arg( Rxml.errorString() ) );
+        return;
     }
-    file.close();
 
-    m_pCopyMask->exec();
+    m_lastReceiptFileName = fileName;
+    if( m_pCopyMask->exec() != QDialog::Accepted ) return;
     ui->actionPasteReceipt->setEnabled( true );
     on_actionPasteReceipt_triggered();
 }
@@ -4302,7 +4439,7 @@ void MainWindow::on_actionExportReceipt_triggered()
     if( !completeSavePath( this, fileName, ".marxml" ) ) return;
 
     //Save slider receipt
-    setReceipt( ACTIVE_RECEIPT );
+    if( clipToExport == SESSION_ACTIVE_CLIP_ROW ) setReceipt( GET_RECEIPT( clipToExport ) );
 
     QByteArray contents;
     QXmlStreamWriter xmlWriter(&contents);
@@ -4313,7 +4450,8 @@ void MainWindow::on_actionExportReceipt_triggered()
     xmlWriter.writeAttribute( "version", "4" );
     xmlWriter.writeAttribute( "mlvapp", VERSION );
 
-    writeXmlElementsToFile( &xmlWriter, GET_RECEIPT( clipToExport ) );
+    ReceiptSettings serializedReceipt = portableReceipt( *GET_RECEIPT( clipToExport ), QFileInfo( fileName ).absolutePath() );
+    writeXmlElementsToFile( &xmlWriter, &serializedReceipt );
 
     xmlWriter.writeEndElement();
     xmlWriter.writeEndDocument();
@@ -4556,7 +4694,7 @@ void MainWindow::readXmlElementsFromFile(QXmlStreamReader *Rxml, ReceiptSettings
                     break;
                 }
             }
-            //else receipt->setProfile( profile ); //never load for v3, because we now have single settings
+            else receipt->setProfile( profile );
             Rxml->readNext();
         }
         else if( Rxml->isStartElement() && Rxml->name() == QString( "tonemap" ) )
@@ -4901,7 +5039,12 @@ void MainWindow::readXmlElementsFromFile(QXmlStreamReader *Rxml, ReceiptSettings
         }
         else if( Rxml->isStartElement() && Rxml->name() == QString( "cutOut" ) )
         {
-            receipt->setCutOut( Rxml->readElementText().toInt() );
+            receipt->setCutOut( Rxml->readElementText().toUInt() );
+            Rxml->readNext();
+        }
+        else if( Rxml->isStartElement() && Rxml->name() == QString( "lastPlaybackPosition" ) )
+        {
+            receipt->setLastPlaybackPosition( Rxml->readElementText().toUInt() );
             Rxml->readNext();
         }
         else if( Rxml->isStartElement() && Rxml->name() == QString( "debayer" ) )
@@ -4953,7 +5096,7 @@ void MainWindow::writeXmlElementsToFile(QXmlStreamWriter *xmlWriter, ReceiptSett
     xmlWriter->writeTextElement( "highlightReconstruction", QString( "%1" ).arg( receipt->isHighlightReconstruction() ) );
     xmlWriter->writeTextElement( "camMatrixUsed",           QString( "%1" ).arg( receipt->camMatrixUsed() ) );
     xmlWriter->writeTextElement( "chromaSeparation",        QString( "%1" ).arg( receipt->isChromaSeparation() ) );
-    //xmlWriter->writeTextElement( "profile",                 QString( "%1" ).arg( receipt->profile() ) );
+    xmlWriter->writeTextElement( "profile",                 QString( "%1" ).arg( receipt->profile() ) );
     xmlWriter->writeTextElement( "tonemap",                 QString( "%1" ).arg( receipt->tonemap() ) );
     xmlWriter->writeTextElement( "transferFunction",        QString( "%1" ).arg( receipt->transferFunction() ) );
     xmlWriter->writeTextElement( "gamut",                   QString( "%1" ).arg( receipt->gamut() ) );
@@ -5020,6 +5163,7 @@ void MainWindow::writeXmlElementsToFile(QXmlStreamWriter *xmlWriter, ReceiptSett
     xmlWriter->writeTextElement( "vidstabTripod",           QString( "%1" ).arg( receipt->vidStabTripod() ) );
     xmlWriter->writeTextElement( "cutIn",                   QString( "%1" ).arg( receipt->cutIn() ) );
     xmlWriter->writeTextElement( "cutOut",                  QString( "%1" ).arg( receipt->cutOut() ) );
+    xmlWriter->writeTextElement( "lastPlaybackPosition",    QString( "%1" ).arg( receipt->lastPlaybackPosition() ) );
     xmlWriter->writeTextElement( "debayer",                 QString( "%1" ).arg( receipt->debayer() ) );
 }
 
@@ -5647,7 +5791,7 @@ void MainWindow::replaceReceipt(ReceiptSettings *receiptTarget, ReceiptSettings 
     if( paste && cdui->checkBoxChromaBlur->isChecked() ) receiptTarget->setChromaBlur( receiptSource->chromaBlur() );
     if( paste && cdui->checkBoxHighlightReconstruction->isChecked() ) receiptTarget->setHighlightReconstruction( receiptSource->isHighlightReconstruction() );
     if( paste && cdui->checkBoxCameraMatrix->isChecked() ) receiptTarget->setCamMatrixUsed( receiptSource->camMatrixUsed() );
-    if( paste && cdui->checkBoxChromaBlur->isChecked() ) receiptTarget->setChromaSeparation( receiptSource->isChromaSeparation() );
+    if( paste && cdui->checkBoxChromaSeparation->isChecked() ) receiptTarget->setChromaSeparation( receiptSource->isChromaSeparation() );
     if( paste && cdui->checkBoxProfile->isChecked() )
     {
         receiptTarget->setProfile( receiptSource->profile() );
@@ -5692,7 +5836,8 @@ void MainWindow::replaceReceipt(ReceiptSettings *receiptTarget, ReceiptSettings 
     if( paste && cdui->checkBoxRawBlackLevel->isChecked() )    receiptTarget->setRawBlack( receiptSource->rawBlack() );
     if( paste && cdui->checkBoxRawWhiteLevel->isChecked() )    receiptTarget->setRawWhite( receiptSource->rawWhite() );
 
-    receiptTarget->setDeflickerTarget( receiptSource->deflickerTarget() );
+    if( !paste || cdui->checkBoxRawCorrection->checkState() != Qt::Unchecked )
+        receiptTarget->setDeflickerTarget( receiptSource->deflickerTarget() );
 
     if( paste && cdui->checkBoxDebayer->isChecked() )          receiptTarget->setDebayer( receiptSource->debayer() );
 
@@ -8141,10 +8286,9 @@ void MainWindow::on_actionCopyRecept_triggered()
     if( list.size() == 0 ) clipToCopy = SESSION_ACTIVE_CLIP_ROW;
     else clipToCopy = m_pProxyModel->mapToSource( list.first() ).row();
 
-    //Save slider receipt
-    setReceipt( ACTIVE_RECEIPT );
+    if( clipToCopy == SESSION_ACTIVE_CLIP_ROW ) setReceipt( GET_RECEIPT( clipToCopy ) );
     //Copy mask
-    m_pCopyMask->exec();
+    if( m_pCopyMask->exec() != QDialog::Accepted ) return;
     //Save selected to clipboard
     replaceReceipt( m_pReceiptClipboard, GET_RECEIPT( clipToCopy ), true );
     ui->actionPasteReceipt->setEnabled( true );
@@ -11507,6 +11651,21 @@ void MainWindow::on_actionUseDefaultReceipt_triggered(bool checked)
     if( fileName.size() == 0 )
     {
         ui->actionUseDefaultReceipt->setChecked( false );
+        return;
+    }
+    QFile file( fileName );
+    if( !file.open( QIODevice::ReadOnly | QFile::Text ) )
+    {
+        ui->actionUseDefaultReceipt->setChecked( false );
+        QMessageBox::warning( this, APPNAME, tr( "Could not open default receipt: %1" ).arg( file.errorString() ) );
+        return;
+    }
+    const QByteArray contents = file.readAll();
+    QString xmlError;
+    if( file.error() != QFile::NoError || !ReceiptSettings::validateXml( contents, false, &xmlError ) )
+    {
+        ui->actionUseDefaultReceipt->setChecked( false );
+        QMessageBox::warning( this, APPNAME, tr( "Invalid default receipt: %1" ).arg( xmlError.isEmpty() ? file.errorString() : xmlError ) );
         return;
     }
     m_defaultReceiptFileName = fileName;

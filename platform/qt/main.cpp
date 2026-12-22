@@ -220,6 +220,7 @@ int main(int argc, char *argv[])
     }
 
     MyApplication a(argc, argv);
+    a.setOrganizationName( "magiclantern.MLVApp" );
     a.setApplicationName( "MLV App" );
     a.setApplicationVersion( QStringLiteral( "%1.%2.%3" ).arg( VERSION_MAJOR ).arg( VERSION_MINOR ).arg( VERSION_PATCH ) );
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)

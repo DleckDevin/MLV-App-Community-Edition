@@ -39,6 +39,7 @@ ReceiptCopyMaskDialog::ReceiptCopyMaskDialog(QWidget *parent) :
     connect( ui->checkBoxGradationCurve, SIGNAL(clicked(bool)), this, SLOT(checkBoxProcessingState()) );
     connect( ui->checkBoxHighlightReconstruction, SIGNAL(clicked(bool)), this, SLOT(checkBoxProcessingState()) );
     connect( ui->checkBoxCameraMatrix, SIGNAL(clicked(bool)), this, SLOT(checkBoxProcessingState()) );
+    connect( ui->checkBoxChromaSeparation, SIGNAL(clicked(bool)), this, SLOT(checkBoxProcessingState()) );
     connect( ui->checkBoxProfile, SIGNAL(clicked(bool)), this, SLOT(checkBoxProcessingState()) );
 
     connect( ui->checkBoxSharpen, SIGNAL(clicked(bool)), this, SLOT(checkBoxDetailsState()) );
@@ -109,6 +110,7 @@ void ReceiptCopyMaskDialog::checkBoxProcessingState()
      && ui->checkBoxGradationCurve->isChecked()
      && ui->checkBoxHighlightReconstruction->isChecked()
      && ui->checkBoxCameraMatrix->isChecked()
+     && ui->checkBoxChromaSeparation->isChecked()
      && ui->checkBoxProfile->isChecked() )
     {
         ui->checkBoxProcessing->setTristate( false );
@@ -127,6 +129,7 @@ void ReceiptCopyMaskDialog::checkBoxProcessingState()
           && !ui->checkBoxGradationCurve->isChecked()
           && !ui->checkBoxHighlightReconstruction->isChecked()
           && !ui->checkBoxCameraMatrix->isChecked()
+          && !ui->checkBoxChromaSeparation->isChecked()
           && !ui->checkBoxProfile->isChecked() )
     {
         ui->checkBoxProcessing->setTristate( false );
@@ -197,6 +200,7 @@ void ReceiptCopyMaskDialog::on_checkBoxProcessing_clicked(bool checked)
     ui->checkBoxGradationCurve->setChecked( checked );
     ui->checkBoxHighlightReconstruction->setChecked( checked );
     ui->checkBoxCameraMatrix->setChecked( checked );
+    ui->checkBoxChromaSeparation->setChecked( checked );
     ui->checkBoxProfile->setChecked( checked );
 }
 

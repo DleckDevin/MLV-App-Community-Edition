@@ -10,7 +10,6 @@
 
 #include <QApplication>
 #include <QFileOpenEvent>
-#include <QtDebug>
 #include <QWindow>
 
 //Only for FileOpenEvent...
@@ -22,16 +21,18 @@ public:
     {
     }
 
-    bool event(QEvent *event)
+    bool event(QEvent *event) override
     {
-        // Intercept FileOpen events
-        if (event->type() == QEvent::FileOpen) {
-            //Send Event to QMainWindow
-            QWindowList WinList( topLevelWindows() );
-            QWindowList::iterator pIt = WinList.begin();
-            if( pIt == WinList.end() ) return false;
-            QWindow * pMainWin( *pIt );
-            return sendEvent( pMainWin, event );
+        if( event && event->type() == QEvent::FileOpen )
+        {
+            QWindow *fallback = nullptr;
+            for( QWindow *window : topLevelWindows() )
+            {
+                if( !window || window->transientParent() ) continue;
+                if( !fallback ) fallback = window;
+                if( window->isVisible() ) return sendEvent( window, event );
+            }
+            if( fallback ) return sendEvent( fallback, event );
         }
 
         return QApplication::event(event);

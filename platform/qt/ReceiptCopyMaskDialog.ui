@@ -356,6 +356,13 @@ color: rgb(255, 154, 50)
            </widget>
           </item>
           <item>
+           <widget class="QCheckBox" name="checkBoxChromaSeparation">
+            <property name="text">
+             <string>Chroma Separation</string>
+            </property>
+           </widget>
+          </item>
+          <item>
            <widget class="QCheckBox" name="checkBoxProfile">
             <property name="text">
              <string>Profile</string>
@@ -493,6 +500,7 @@ color: rgb(255, 154, 50)
   <tabstop>checkBoxShadows</tabstop>
   <tabstop>checkBoxHighlightReconstruction</tabstop>
   <tabstop>checkBoxProfile</tabstop>
+  <tabstop>checkBoxChromaSeparation</tabstop>
   <tabstop>checkBoxDetails</tabstop>
   <tabstop>checkBoxSharpen</tabstop>
   <tabstop>checkBoxChromaBlur</tabstop>
@@ -503,7 +511,7 @@ color: rgb(255, 154, 50)
    <sender>pushButtonOk</sender>
    <signal>clicked()</signal>
    <receiver>ReceiptCopyMaskDialog</receiver>
-   <slot>close()</slot>
+   <slot>accept()</slot>
    <hints>
     <hint type="sourcelabel">
      <x>655</x>

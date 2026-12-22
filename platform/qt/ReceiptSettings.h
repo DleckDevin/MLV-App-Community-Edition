@@ -9,6 +9,9 @@
 #define RECEIPTSETTINGS_H
 
 #include <QObject>
+#include <cstdint>
+#include <QByteArray>
+#include <QString>
 
 class ReceiptSettings
 {
@@ -16,6 +19,7 @@ public:
     enum DebayerAlgorithm{ None = 0, Simple, Bilinear, LMMSE, IGV, AMaZE, AHD, RCD, DCB };
 
     ReceiptSettings();
+    static bool validateXml( const QByteArray &contents, bool session, QString *errorMessage = nullptr );
     void setLoaded( void )          {m_neverLoaded = false;}
 
     void setExposure( int value )   {m_exposure = value;}

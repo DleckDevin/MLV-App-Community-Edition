@@ -7,6 +7,7 @@
 
 #include "MainWindow.h"
 #include "ClipFiles.h"
+#include "ExternalTool.h"
 #include "CurvePoints.h"
 #include "ui_MainWindow.h"
 #include "math.h"
@@ -1669,15 +1670,7 @@ void MainWindow::initGui( void )
     m_countTimeDown = -1;   //Time in seconds for CPU countdown
 
     //raw2mlv available?
-    ui->actionTranscodeAndImport->setVisible( false );
-#ifdef Q_OS_WIN
-    if( QFileInfo( QString( "%1/raw2mlv.exe" ).arg( QCoreApplication::applicationDirPath() ) ).exists() )
-        ui->actionTranscodeAndImport->setVisible( true );
-#endif
-#ifdef Q_OS_UNIX
-    if( QFileInfo( QString( "%1/raw2mlv" ).arg( QCoreApplication::applicationDirPath() ) ).exists() )
-        ui->actionTranscodeAndImport->setVisible( true );
-#endif
+    ui->actionTranscodeAndImport->setVisible( !ExternalTool::findExecutable( QStringLiteral( "raw2mlv" ) ).isEmpty() );
 
     //Rename selected clip (only one! selected clip)
     connect( ui->actionRename, SIGNAL( triggered() ), this, SLOT( renameActiveClip() ) );
@@ -2124,25 +2117,15 @@ void MainWindow::startExportPipe(QString fileName)
         emit exportReady();
         return;
     }
-#if !defined __linux__ || defined APP_IMAGE
-    {
-#ifdef Q_OS_WIN
-        const QString encoder = "ffmpeg.exe";
-#else
-        const QString encoder = "ffmpeg";
-#endif
-        if( m_codecProfile != CODEC_AUDIO_ONLY && !QFile::exists( encoder ) )
-        {
-            QMessageBox::critical( this, APPNAME, tr( "Cannot find the FFmpeg encoder." ) );
-            exportAbort();
-            //Emit Ready-Signal
-            emit exportReady();
-            return;
-        }
-    }
-
-#endif
     const bool audioOnly = m_codecProfile == CODEC_AUDIO_ONLY;
+    const QString ffmpegExecutable = audioOnly ? QString() : ExternalTool::findExecutable( QStringLiteral( "ffmpeg" ) );
+    if( !audioOnly && ffmpegExecutable.isEmpty() )
+    {
+        QMessageBox::critical( this, APPNAME, tr( "Cannot find the FFmpeg encoder." ) );
+        exportAbort();
+        emit exportReady();
+        return;
+    }
     const bool withAudio = (audioOnly || m_audioExportEnabled) && doesMlvHaveAudio( m_pMlvObject );
     const bool stabilize = m_codecProfile == CODEC_H264 && m_exportQueue.first()->vidStabEnabled();
     std::unique_ptr<QTemporaryDir> exportTempDir;
@@ -2495,15 +2478,7 @@ void MainWindow::startExportPipe(QString fileName)
     }
 
     //FFMpeg export
-#if defined __linux__ && !defined APP_IMAGE
-    QString program = QString( "ffmpeg" );
-#elif __WIN32__
-    QString program = QString( "ffmpeg" );
-#else
-    QString program = QCoreApplication::applicationDirPath();
-    program.append( QString( "/ffmpeg\"" ) );
-    program.prepend( QString( "\"" ) );
-#endif
+    QString program = ffmpegScratchPath( ffmpegExecutable, false );
 
 #ifdef STDOUT_SILENT
     program.append( QString( " -loglevel 0" ) );
@@ -3979,7 +3954,7 @@ void MainWindow::startExportAVFoundation(QString fileName)
         const QString mergedVideo = workspace.filePath( "merged.mov" );
 
         //FFMpeg export
-        QString ffmpegAudioCommand = QCoreApplication::applicationDirPath() + QString( "/ffmpeg" );
+        const QString ffmpegAudioCommand = ExternalTool::findExecutable( QStringLiteral( "ffmpeg" ) );
         QStringList ffmpegAudioCommandArguments;
 
 #ifdef STDOUT_SILENT
@@ -4000,17 +3975,24 @@ void MainWindow::startExportAVFoundation(QString fileName)
                                     << mergedVideo;
 
         completed = false;
-        if( writeExportAudio( m_pMlvObject, wavFileName, m_exportQueue.first() ) )
+        if( ffmpegAudioCommand.isEmpty() )
+        {
+            qWarning() << "Cannot find FFmpeg while merging AVFoundation audio.";
+        }
+        else if( writeExportAudio( m_pMlvObject, wavFileName, m_exportQueue.first() ) )
         {
             for( int attempt = 0; attempt < 3 && !m_exportAbortPressed; ++attempt )
             {
                 if( attempt ) QThread::msleep( 500 );
-                if( QProcess::execute( ffmpegAudioCommand, ffmpegAudioCommandArguments ) == 0 )
+                QString output;
+                QString error;
+                if( ExternalTool::run( ffmpegAudioCommand, ffmpegAudioCommandArguments, &output, &error ) )
                 {
                     stagedVideo = mergedVideo;
                     completed = true;
                     break;
                 }
+                qWarning() << "FFmpeg audio merge failed:" << error << output;
             }
         }
     }
@@ -11411,7 +11393,9 @@ void MainWindow::on_actionOpenWithExternalApplication_triggered( void )
     //2nd check -> cancel if still fails
     if( !QFileInfo( m_externalApplicationName ).exists() ) return;
     //Now open
-    QProcess::execute( QString( "%1" ).arg( m_externalApplicationName ), {QString( "%1" ).arg( QDir::toNativeSeparators( GET_RECEIPT( m_pProxyModel->mapToSource( m_pSelectionModel->currentIndex() ).row() )->fileName() ) ) } );
+    if( !QProcess::startDetached( m_externalApplicationName,
+                                  { QDir::toNativeSeparators( GET_RECEIPT( m_pProxyModel->mapToSource( m_pSelectionModel->currentIndex() ).row() )->fileName() ) } ) )
+        QMessageBox::warning( this, APPNAME, tr( "Could not start the external application." ) );
 #endif
 }
 

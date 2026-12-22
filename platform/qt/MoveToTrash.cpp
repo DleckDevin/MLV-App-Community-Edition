@@ -8,42 +8,51 @@
 #include "MoveToTrash.h"
 #include <QtGui>
 #include <QFileInfo>
+#include <QDir>
 #include <QVector>
 #include <stdio.h>
 #include <stdlib.h>
 #include <QString>
 #include <QProcess>
+#include <QDebug>
+#if defined(Q_OS_MAC)
+#include <Foundation/Foundation.h>
+#endif
 #ifdef Q_OS_LINUX
 #include <QStandardPaths>
-#include <cerrno>
-#include <sys/stat.h>
-#include <unistd.h>
 #endif
 #ifdef Q_OS_WIN
 #include "windows.h"
+#include <shellapi.h>
 #endif
 
 //Move file to recycle bin / trash
-int MoveToTrash( QString fileName )
+int MoveToTrash( const QString &fileName )
 {
+    const QFileInfo fileInfo( fileName );
+    if( !fileInfo.exists() ) return 1;
+
+    const QString absolutePath = fileInfo.absoluteFilePath();
+
     //########################## OSX ##########################
 #ifdef Q_OS_MAC
-    QString escapedPath = QFileInfo( fileName ).absoluteFilePath();
-    escapedPath.replace( "\\", "\\\\" );
-    escapedPath.replace( "\"", "\\\"" );
-    escapedPath.replace( "\r", "\\r" );
-    escapedPath.replace( "\n", "\\n" );
-    const QString script = QString( "tell application \"Finder\" to delete POSIX file \"%1\"" ).arg( escapedPath );
-    return QProcess::execute( "osascript", QStringList() << "-e" << script );
+    const QByteArray utf8Path = absolutePath.toUtf8();
+    NSString *path = [NSString stringWithUTF8String:utf8Path.constData()];
+    if( path == nil ) return 1;
+
+    NSURL *url = [NSURL fileURLWithPath:path];
+    if( url == nil ) return 1;
+
+    NSError *error = nil;
+    const BOOL moved = [[NSFileManager defaultManager] trashItemAtURL:url
+                                                       resultingItemURL:nil
+                                                                  error:&error];
+    if( !moved && error != nil ) qWarning() << "Could not move file to the macOS trash:" << error.localizedDescription;
+    return moved ? 0 : 1;
 #endif
 
     //########################## WINDOWS ##########################
 #ifdef Q_OS_WIN
-    QFileInfo fileinfo( fileName );
-    if( !fileinfo.exists() )
-        return 1;
-        //throw OdtCore::Exception( "File doesnt exists, cant move to trash" );
-    const QString absolutePath = fileinfo.absoluteFilePath();
     QVector<wchar_t> from( absolutePath.size() + 2 );
     const int l = absolutePath.toWCharArray( from.data() );
     if( l < 0 || l + 1 >= from.size() ) return 1;
@@ -65,16 +74,17 @@ int MoveToTrash( QString fileName )
     //########################## LINUX ##########################
 #ifdef Q_OS_LINUX
 #if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
-    const QString data = QStandardPaths::writableLocation( QStandardPaths::GenericDataLocation );
-    if( !QDir::isAbsolutePath( data ) || !QDir().mkpath( data ) ) return 1;
-    const QString trash = QDir( data ).filePath( "Trash" );
-    const QByteArray path = QFile::encodeName( trash );
-    if( ::mkdir( path.constData(), 0700 ) != 0 && errno != EEXIST ) return 1;
-    const QFileInfo directory( trash );
-    if( !directory.isDir() || directory.isSymLink() || directory.ownerId() != geteuid() || !directory.isWritable() ) return 1;
-    return QFile::moveToTrash( fileName ) ? 0 : 1;
+    return QFile::moveToTrash( absolutePath ) ? 0 : 1;
 #else
-    return QProcess::execute( "gio", QStringList() << "trash" << "--" << QFileInfo( fileName ).absoluteFilePath() );
+    const QString gio = QStandardPaths::findExecutable( QStringLiteral( "gio" ) );
+    if( gio.isEmpty() ) return 1;
+
+    QProcess process;
+    process.start( gio, QStringList() << QStringLiteral( "trash" ) << QStringLiteral( "--" ) << absolutePath );
+    if( !process.waitForStarted() || !process.waitForFinished() ) return 1;
+    return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0 ? 0 : 1;
 #endif
 #endif
+
+    return 1;
 }

@@ -35,7 +35,7 @@ private:
     SessionModel *m_pModel;
     QItemSelectionModel* m_pSelectionModel;
     QSortFilterProxyModel* m_pProxyModel;
-    void xmlParser( QString fileName );
+    bool xmlParser( QString fileName );
     void counter();
 };
 

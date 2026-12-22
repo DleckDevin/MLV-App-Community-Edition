@@ -7,6 +7,7 @@
 
 #include "TranscodeDialog.h"
 #include "ClipFiles.h"
+#include "ExternalTool.h"
 #include "ui_TranscodeDialog.h"
 
 #include <QDir>
@@ -157,17 +158,17 @@ void TranscodeDialog::on_pushButtonTranscode_clicked()
     m_importList.clear();
     QStringList failures;
 
+    const QString command = ExternalTool::findExecutable( QStringLiteral( "raw2mlv" ) );
+    if( command.isEmpty() )
+    {
+        QMessageBox::critical( this, tr( "Transcode" ), tr( "Cannot find the raw2mlv converter." ) );
+        close();
+        return;
+    }
+
     //For all clips
     for( int i = 0; i < ui->treeWidget->topLevelItemCount(); i++ )
     {
-#if defined __linux__ && !defined APP_IMAGE
-        QString command = QString( "raw2mlv" );
-#elif __WIN32__
-        QString command = QString( "raw2mlv" );
-#else
-        QString command = QCoreApplication::applicationDirPath() + "/raw2mlv";
-#endif
-
         QStringList args;
 
         //Input
@@ -242,8 +243,11 @@ void TranscodeDialog::on_pushButtonTranscode_clicked()
             break;
         }
 
-        qDebug() << command << args;
-        if( QProcess::execute( command, args ) == 0 && QFileInfo( staged ).size() > 0 && ClipFiles::rename( staged, target ).isEmpty() )
+        QString output;
+        QString error;
+        const bool processOk = ExternalTool::run( command, args, &output, &error );
+        if( !processOk ) qWarning() << "raw2mlv failed:" << error << output;
+        if( processOk && QFileInfo( staged ).size() > 0 && ClipFiles::rename( staged, target ).isEmpty() )
             m_importList.append( target );
         else failures.append( target );
     }

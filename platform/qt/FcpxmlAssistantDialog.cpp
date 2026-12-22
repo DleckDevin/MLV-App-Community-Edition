@@ -6,7 +6,6 @@
  */
 
 #include "QFileDialog"
-#include "QFile"
 #include "FcpxmlClips.h"
 #include "QDirIterator"
 
@@ -61,23 +60,35 @@ void FcpxmlAssistantDialog::xmlParser(QString fileName)
     while( ui->tableWidget->rowCount() > 0 ) ui->tableWidget->removeRow( 0 );
 
     m_fileList.clear();
-    const QStringList clips = fcpxmlClips( fileName );
-    for( const QString &clip : clips )
+    m_document = fcpxmlDocument( fileName );
+    if( !m_document.error.isEmpty() )
+    {
+        ui->labelStatus->setText( m_document.error );
+        return;
+    }
+    if( m_document.clips.isEmpty() )
+    {
+        ui->labelStatus->setText( tr( "No media clips found in FCPXML." ) );
+        return;
+    }
+
+    for( const FcpxmlClip &clip : m_document.clips )
     {
         const int row = ui->tableWidget->rowCount();
         ui->tableWidget->insertRow( row );
-        ui->tableWidget->setItem( row, 0, new QTableWidgetItem( clip ) );
+        ui->tableWidget->setItem( row, 0, new QTableWidgetItem( clip.name ) );
         ui->tableWidget->setItem( row, 1, new QTableWidgetItem() );
     }
+    ui->labelStatus->setText( tr( "%1 clip(s) found; select an MLV folder." ).arg( m_document.clips.size() ) );
 }
 
 void FcpxmlAssistantDialog::searchMlvs()
 {
     m_fileList.clear();
-    ui->labelStatus->clear();
     ui->pushButtonImport->setEnabled( false );
     const QString directory = ui->lineEditMlvFolder->text();
     if( directory.isEmpty() || !ui->tableWidget->rowCount() ) return;
+    ui->labelStatus->clear();
     QHash<QString, QStringList> matches;
     QDirIterator files( directory, QDir::Files, ui->checkBoxScanRecursively->isChecked()
                         ? QDirIterator::Subdirectories : QDirIterator::NoIteratorFlags );
@@ -85,18 +96,31 @@ void FcpxmlAssistantDialog::searchMlvs()
     {
         const QFileInfo file( files.next() );
         if( file.suffix().compare( "mlv", Qt::CaseInsensitive ) ) continue;
-        matches[file.completeBaseName().toCaseFolded()].append( file.absoluteFilePath() );
+        matches[FcpxmlDetail::clipKey( file.fileName() )].append( file.absoluteFilePath() );
     }
     for( int row = 0; row < ui->tableWidget->rowCount(); ++row )
     {
-        const QString key = ui->tableWidget->item( row, 0 )->text().toCaseFolded();
+        const QString key = FcpxmlDetail::clipKey( ui->tableWidget->item( row, 0 )->text() );
         const QStringList paths = matches.value( key );
         if( paths.size() == 1 ) m_fileList.append( paths.first() );
-        ui->tableWidget->item( row, 1 )->setText( paths.size() > 1 ? tr( "Multiple matches" ) : paths.value( 0 ) );
+        ui->tableWidget->item( row, 1 )->setText( paths.size() > 1 ? tr( "Multiple matches" ) :
+                                                  paths.isEmpty() ? tr( "Not found" ) : paths.first() );
     }
 
     //Status
-    ui->labelStatus->setText( tr( "Found %1 MLV file(s)" ).arg( m_fileList.size() ) );
+    int missing = 0;
+    int ambiguous = 0;
+    for( int row = 0; row < ui->tableWidget->rowCount(); ++row )
+    {
+        const QString text = ui->tableWidget->item( row, 1 )->text();
+        if( text == tr( "Not found" ) ) ++missing;
+        else if( text == tr( "Multiple matches" ) ) ++ambiguous;
+    }
+    ui->labelStatus->setText( tr( "Matched %1 of %2 clip(s); %3 missing, %4 ambiguous." )
+                              .arg( m_fileList.size() )
+                              .arg( ui->tableWidget->rowCount() )
+                              .arg( missing )
+                              .arg( ambiguous ) );
     if( m_fileList.size() > 0 ) ui->pushButtonImport->setEnabled( true );
     else ui->pushButtonImport->setEnabled( false );
 }

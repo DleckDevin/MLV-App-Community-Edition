@@ -156,6 +156,7 @@ SOURCES += \
     Updater/Updater.cpp \
         main.cpp \
         MainWindow.cpp \
+    ExternalTool.cpp \
     ../../src/debayer/amaze_demosaic.c \
     ../../src/debayer/debayer.c \
     ../../src/debayer/conv.c \
@@ -307,6 +308,7 @@ jpeg2k_enabled {
 macx: SOURCES += ../cocoa/avf_lib/avf_lib.m
 
 HEADERS += MainWindow.h \
+    ExternalTool.h \
     QtCompat.h \
     ClipFiles.h \
     CurvePoints.h \

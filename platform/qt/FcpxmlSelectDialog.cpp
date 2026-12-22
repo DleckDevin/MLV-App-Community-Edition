@@ -6,7 +6,6 @@
  */
 
 #include "QFileDialog"
-#include "QFile"
 #include "FcpxmlClips.h"
 #include "QDirIterator"
 
@@ -55,25 +54,38 @@ void FcpxmlSelectDialog::on_pushButtonFcpxml_clicked()
     if( fileName.isEmpty() ) return;
     //Show filename
     ui->lineEditFcpxml->setText( fileName );
-    xmlParser( fileName );
-    counter();
+    if( xmlParser( fileName ) ) counter();
+    else ui->pushButtonSelect->setEnabled( false );
 }
 
 //Search in the fcpxml for <clip... entries and bring to table
-void FcpxmlSelectDialog::xmlParser(QString fileName)
+bool FcpxmlSelectDialog::xmlParser(QString fileName)
 {
     ui->labelStatus->setText( "" );
+    for( int row = 0; row < ui->tableWidget->rowCount(); ++row )
+        ui->tableWidget->item( row, 0 )->setCheckState( Qt::Unchecked );
 
-    const QStringList clips = fcpxmlClips( fileName );
+    const FcpxmlDocument document = fcpxmlDocument( fileName );
+    if( !document.error.isEmpty() )
+    {
+        ui->labelStatus->setText( document.error );
+        return false;
+    }
     QSet<QString> matches;
-    for( const QString &clip : clips ) matches.insert( clip.toCaseFolded() );
+    for( const FcpxmlClip &clip : document.clips ) matches.insert( FcpxmlDetail::clipKey( clip.name ) );
     for( int row = 0; row < ui->tableWidget->rowCount(); ++row )
     {
         QTableWidgetItem *item = ui->tableWidget->item( row, 0 );
-        const QString key = QFileInfo( item->text() ).completeBaseName().toCaseFolded();
+        const QString key = FcpxmlDetail::clipKey( item->text() );
         const bool selected = !matches.isEmpty() && matches.contains( key ) != ui->checkBoxInvert->isChecked();
         item->setCheckState( selected ? Qt::Checked : Qt::Unchecked );
     }
+    if( document.clips.isEmpty() )
+    {
+        ui->labelStatus->setText( tr( "No media clips found in FCPXML." ) );
+        return false;
+    }
+    return true;
 }
 
 //Set status label and select button

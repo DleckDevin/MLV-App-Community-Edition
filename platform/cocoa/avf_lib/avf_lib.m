@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <limits.h>
+#include <math.h>
 #include <pthread.h>
 
 #include "avencoder.h"
@@ -12,13 +14,26 @@
 /* Encode a video using AVFoundation */
 AVEncoder_t * initAVEncoder(int width, int height, int codec, int colourSpace, double fps)
 {
+    if (width <= 0 || height <= 0 || !isfinite(fps) || fps <= 0.0 || fps > INT32_MAX / 10000.0)
+        return NULL;
+
+    const size_t pixels = (size_t)width * (size_t)height;
+    if (pixels > (SIZE_MAX - 1) / 4 || pixels * 4 + 1 > SIZE_MAX / sizeof(uint16_t))
+        return NULL;
+
     AVEncoder_t * encoder = (AVEncoder_t *)calloc( sizeof(AVEncoder_t), 1 );
+    if (encoder == NULL)
+        return NULL;
 
     encoder->fps = fps;
     encoder->width = width;
     encoder->height = height;
     encoder->size = CGSizeMake(width, height);
-    encoder->encode_buffer = calloc(width * height * 4 + 1, sizeof(uint16_t)); /* RGBA64 */
+    encoder->encode_buffer = calloc(pixels * 4 + 1, sizeof(uint16_t)); /* RGBA64 */
+    if (encoder->encode_buffer == NULL) {
+        free(encoder);
+        return NULL;
+    }
 
     switch (codec)
     {
@@ -93,44 +108,62 @@ AVEncoder_t * initAVEncoder(int width, int height, int codec, int colourSpace, d
             break;
     }
     encoder->colour_space = CGColorSpaceCreateWithName(colour_space_name);
-    encoder->colour_profile_data = CGColorSpaceCopyICCProfile(encoder->colour_space);
+    if (encoder->colour_space != NULL)
+        encoder->colour_profile_data = CGColorSpaceCopyICCProfile(encoder->colour_space);
 
     return encoder;
 }
 
 int freeAVEncoder(AVEncoder_t * encoder)
 {
+    if (encoder == NULL)
+        return 0;
+
     // Wait for encoding completed
-    while(encoder->video_writer.status == AVAssetWriterStatusWriting){
+    while(encoder->video_writer != nil && encoder->video_writer.status == AVAssetWriterStatusWriting){
       [NSThread sleepForTimeInterval:0.1];
     }
 
-    const int completed = encoder->video_writer.status == AVAssetWriterStatusCompleted;
-    CGColorSpaceRelease(encoder->colour_space);
-    CFRelease(encoder->colour_profile_data);
+    const int completed = encoder->video_writer != nil && encoder->video_writer.status == AVAssetWriterStatusCompleted;
+    [encoder->adaptor release];
+    [encoder->video_writer_input release];
+    [encoder->video_writer release];
+    if (encoder->colour_space != NULL)
+        CGColorSpaceRelease(encoder->colour_space);
+    if (encoder->colour_profile_data != NULL)
+        CFRelease(encoder->colour_profile_data);
     free(encoder->encode_buffer);
     free(encoder);
     return completed;
 }
 
-void beginWritingVideoFile(AVEncoder_t * encoder, char * path)
+int beginWritingVideoFile(AVEncoder_t * encoder, const char * path)
 {
-    if (encoder->currently_writing) return;
-    encoder->currently_writing = 1;
+    if (encoder == NULL || encoder->currently_writing || path == NULL || path[0] == '\0')
+        return 0;
 
     NSError *error = nil;
+    NSString *pathString = [NSString stringWithUTF8String:path];
+    if (pathString == nil)
+        return 0;
 
-    NSURL * outURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+    NSURL * outURL = [NSURL fileURLWithPath:pathString];
+    if (outURL == nil)
+        return 0;
 
 #ifndef STDOUT_SILENT
-    NSLog(@"%s", [outURL.absoluteString UTF8String]); //Wrong format, äöü is shown wrong :-(
+    NSLog(@"%@", outURL.path);
 #endif
 
     CGSize imageSize = CGSizeMake(encoder->width, encoder->height);
     
-    encoder->video_writer = [ [AVAssetWriter alloc] initWithURL: outURL
-                              fileType:AVFileTypeQuickTimeMovie
-                              error:&error ];
+    AVAssetWriter *videoWriter = [ [AVAssetWriter alloc] initWithURL: outURL
+                                             fileType:AVFileTypeQuickTimeMovie
+                                               error:&error ];
+    if (videoWriter == nil) {
+        if (error != nil) NSLog(@"Could not create AVAssetWriter: %@", error);
+        return 0;
+    }
     
     NSDictionary * videoSettings = [ NSDictionary dictionaryWithObjectsAndKeys:
                                      encoder->codec, AVVideoCodecKey,
@@ -138,30 +171,52 @@ void beginWritingVideoFile(AVEncoder_t * encoder, char * path)
                                      [NSNumber numberWithInt:imageSize.height], AVVideoHeightKey,
                                      nil ];
     
-    encoder->video_writer_input = [ AVAssetWriterInput
-                                    assetWriterInputWithMediaType:AVMediaTypeVideo
-                                    outputSettings:videoSettings];
-    
-    
-    encoder->adaptor = [ AVAssetWriterInputPixelBufferAdaptor
-                         assetWriterInputPixelBufferAdaptorWithAssetWriterInput:encoder->video_writer_input
-                         sourcePixelBufferAttributes:nil];
+    AVAssetWriterInput *videoWriterInput = [ AVAssetWriterInput
+                                             assetWriterInputWithMediaType:AVMediaTypeVideo
+                                             outputSettings:videoSettings];
+    if (videoWriterInput == nil || ![videoWriter canAddInput:videoWriterInput]) {
+        [videoWriter release];
+        return 0;
+    }
 
-    encoder->video_writer_input.expectsMediaDataInRealTime = NO;
-    [encoder->video_writer addInput:encoder->video_writer_input];
+    AVAssetWriterInputPixelBufferAdaptor *adaptor = [ AVAssetWriterInputPixelBufferAdaptor
+                                                      assetWriterInputPixelBufferAdaptorWithAssetWriterInput:videoWriterInput
+                                                      sourcePixelBufferAttributes:nil];
+    if (adaptor == nil) {
+        [videoWriter release];
+        return 0;
+    }
 
-    [encoder->video_writer startWriting];
-    [encoder->video_writer startSessionAtSourceTime:kCMTimeZero];
+    videoWriterInput.expectsMediaDataInRealTime = NO;
+    [videoWriter addInput:videoWriterInput];
+
+    if (![videoWriter startWriting]) {
+        if (videoWriter.error != nil) NSLog(@"Could not start AVAssetWriter: %@", videoWriter.error);
+        [videoWriter release];
+        return 0;
+    }
+    [videoWriter startSessionAtSourceTime:kCMTimeZero];
+
+    encoder->video_writer = videoWriter;
+    encoder->video_writer_input = [videoWriterInput retain];
+    encoder->adaptor = [adaptor retain];
+    encoder->currently_writing = 1;
+    return 1;
 }
 
 /* Append a frame in 16 bit */
-void addFrameToVideoFile(AVEncoder_t * encoder, uint16_t * frame)
+int addFrameToVideoFile(AVEncoder_t * encoder, uint16_t * frame)
 {
+    if (encoder == NULL || frame == NULL || !encoder->currently_writing || encoder->adaptor == nil ||
+        encoder->video_writer == nil || encoder->video_writer.status != AVAssetWriterStatusWriting ||
+        encoder->frames_encoded == INT_MAX)
+        return 0;
+
     CVPixelBufferRef buffer = NULL;
 
     /* Copy it to 'encode' buffer in ARGB64 format */
     uint8_t * original = (uint8_t *)frame;
-    uint8_t * newframe = (uint8_t *)(encoder->encode_buffer+1);
+    uint8_t * newframe = (uint8_t *)encoder->encode_buffer;
     int pixels = encoder->width * encoder->height;
 
     for (int i = 0; i < pixels; ++i, newframe+=8, original+=6)
@@ -192,9 +247,14 @@ void addFrameToVideoFile(AVEncoder_t * encoder, uint16_t * frame)
                                                      NULL,
                                                      &buffer );
 
-    if (success != kCVReturnSuccess || buffer == NULL) NSLog(@"Failed to create pixel buffer.");
-    NSDictionary * colour_attachment = @{(id)kCVImageBufferICCProfileKey : (id)encoder->colour_profile_data};
-    CVBufferSetAttachments(buffer, (CFDictionaryRef)colour_attachment, kCVAttachmentMode_ShouldPropagate);
+    if (success != kCVReturnSuccess || buffer == NULL) {
+        NSLog(@"Failed to create pixel buffer.");
+        return 0;
+    }
+    if (encoder->colour_profile_data != NULL) {
+        NSDictionary * colour_attachment = @{(id)kCVImageBufferICCProfileKey : (id)encoder->colour_profile_data};
+        CVBufferSetAttachments(buffer, (CFDictionaryRef)colour_attachment, kCVAttachmentMode_ShouldPropagate);
+    }
     
     BOOL append_ok = NO;
     int j = 0;
@@ -204,7 +264,8 @@ void addFrameToVideoFile(AVEncoder_t * encoder, uint16_t * frame)
             NSLog(@"Processing video frame %d",encoder->frames_encoded);
 #endif
 
-            CMTime frameTime = CMTimeMake(encoder->frames_encoded * 10000.0, (int32_t)(encoder->fps * 10000.0));
+            CMTime frameTime = CMTimeMake((int64_t)encoder->frames_encoded * 10000,
+                                          (int32_t)(encoder->fps * 10000.0));
             append_ok = [encoder->adaptor appendPixelBuffer:buffer withPresentationTime:frameTime];
             if(!append_ok){
                 NSError * error = encoder->video_writer.error;
@@ -226,14 +287,20 @@ void addFrameToVideoFile(AVEncoder_t * encoder, uint16_t * frame)
     if (!append_ok) {
         printf("error appending image %d times %d\n, with error.", encoder->frames_encoded, j);
     }
-    encoder->frames_encoded++;
-
     CVBufferRelease(buffer);
+    if (append_ok)
+        encoder->frames_encoded++;
+    return append_ok ? 1 : 0;
 }
 
 /* Append a frame in 8 bit */
-void addFrameToVideoFile8bit(AVEncoder_t * encoder, uint8_t * frame)
+int addFrameToVideoFile8bit(AVEncoder_t * encoder, uint8_t * frame)
 {
+    if (encoder == NULL || frame == NULL || !encoder->currently_writing || encoder->adaptor == nil ||
+        encoder->video_writer == nil || encoder->video_writer.status != AVAssetWriterStatusWriting ||
+        encoder->frames_encoded == INT_MAX)
+        return 0;
+
     CVPixelBufferRef buffer = NULL;
 
     CVReturn success = CVPixelBufferCreateWithBytes( kCFAllocatorDefault,
@@ -246,9 +313,14 @@ void addFrameToVideoFile8bit(AVEncoder_t * encoder, uint8_t * frame)
                                                      NULL,
                                                      NULL,
                                                      &buffer );
-    if (success != kCVReturnSuccess || buffer == NULL) NSLog(@"Failed to create pixel buffer.");
-    NSDictionary * colour_attachment = @{(id)kCVImageBufferICCProfileKey : (id)encoder->colour_profile_data};
-    CVBufferSetAttachments(buffer, (CFDictionaryRef)colour_attachment, kCVAttachmentMode_ShouldPropagate);
+    if (success != kCVReturnSuccess || buffer == NULL) {
+        NSLog(@"Failed to create pixel buffer.");
+        return 0;
+    }
+    if (encoder->colour_profile_data != NULL) {
+        NSDictionary * colour_attachment = @{(id)kCVImageBufferICCProfileKey : (id)encoder->colour_profile_data};
+        CVBufferSetAttachments(buffer, (CFDictionaryRef)colour_attachment, kCVAttachmentMode_ShouldPropagate);
+    }
 
     BOOL append_ok = NO;
     int j = 0;
@@ -258,12 +330,17 @@ void addFrameToVideoFile8bit(AVEncoder_t * encoder, uint8_t * frame)
             NSLog(@"Processing video frame %d",encoder->frames_encoded);
 #endif
 
-            CMTime frameTime = CMTimeMake(encoder->frames_encoded * 10000.0, (int32_t)(encoder->fps * 10000.0));
+            CMTime frameTime = CMTimeMake((int64_t)encoder->frames_encoded * 10000,
+                                          (int32_t)(encoder->fps * 10000.0));
             append_ok = [encoder->adaptor appendPixelBuffer:buffer withPresentationTime:frameTime];
             if(!append_ok){
                 NSError * error = encoder->video_writer.error;
                 if(error!=nil) {
                     NSLog(@"Unresolved error %@,%@.", error, [error userInfo]);
+                }
+                if (encoder->video_writer.status == AVAssetWriterStatusFailed ||
+                    encoder->video_writer.status == AVAssetWriterStatusCancelled) {
+                    break;
                 }
             }
         }
@@ -275,11 +352,18 @@ void addFrameToVideoFile8bit(AVEncoder_t * encoder, uint8_t * frame)
     if (!append_ok) {
         printf("error appending image %d times %d\n, with error.", encoder->frames_encoded, j);
     }
-    encoder->frames_encoded++;
+    CVBufferRelease(buffer);
+    if (append_ok)
+        encoder->frames_encoded++;
+    return append_ok ? 1 : 0;
 }
 
 void endWritingVideoFile(AVEncoder_t * encoder)
 {
+    if (encoder == NULL || !encoder->currently_writing || encoder->video_writer == nil ||
+        encoder->video_writer_input == nil)
+        return;
+
     [encoder->video_writer_input markAsFinished];
     [encoder->video_writer finishWritingWithCompletionHandler:^(){
 #ifndef STDOUT_SILENT

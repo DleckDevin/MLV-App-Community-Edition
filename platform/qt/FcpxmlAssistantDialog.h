@@ -9,6 +9,7 @@
 #define FCPXMLASSISTANTDIALOG_H
 
 #include <QDialog>
+#include "FcpxmlClips.h"
 
 namespace Ui {
 class FcpxmlAssistantDialog;
@@ -32,6 +33,7 @@ private slots:
 private:
     Ui::FcpxmlAssistantDialog *ui;
     QStringList m_fileList;
+    FcpxmlDocument m_document;
     void xmlParser( QString fileName );
     void searchMlvs();
 };

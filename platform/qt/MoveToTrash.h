@@ -10,6 +10,6 @@
 
 #include <QString>
 
-int MoveToTrash( QString fileName );
+int MoveToTrash( const QString &fileName );
 
 #endif // MOVETOTRASH_H

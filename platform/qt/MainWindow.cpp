@@ -271,9 +271,12 @@ MainWindow::MainWindow(int &argc, char **argv, QWidget *parent) :
 
     //Set Render Thread
     m_pRenderThread = new RenderFrameThread();
+    connect( m_pRenderThread, &RenderFrameThread::frameReady, this,
+             [this]( quint64 requestId )
+             {
+                 if( m_pRenderThread->isFrameReady( requestId ) ) drawFrameReady();
+             } );
     m_pRenderThread->start();
-    connect( m_pRenderThread, SIGNAL(frameReady()), this, SLOT(drawFrameReady()) );
-    while( !m_pRenderThread->isRunning() ) QThread::msleep( 1 );
 
     //Init scripting engine
     m_pScripting = new Scripting( this );
@@ -360,9 +363,8 @@ MainWindow::~MainWindow()
     m_frameStillDrawing = false;
     if( m_pRenderThread )
     {
-        disconnect( m_pRenderThread, SIGNAL(frameReady()), this, SLOT(drawFrameReady()) );
+        disconnect( m_pRenderThread, nullptr, this, nullptr );
         m_pRenderThread->stop();
-        if( !m_pRenderThread->wait() ) qWarning() << "Render thread did not stop cleanly";
         delete m_pRenderThread;
         m_pRenderThread = nullptr;
     }
@@ -859,10 +861,9 @@ int MainWindow::openMlvForPreview(QString fileName)
     m_fileLoaded = false;
     m_dontDraw = true;
 
-    //Waiting for thread being idle for not freeing used memory
-    while( !m_pRenderThread->isIdle() ) QThread::msleep( 1 );
-    //Waiting for frame ready because it works with m_pMlvObject
-    while( m_frameStillDrawing ) { qApp->processEvents(); QThread::msleep( 1 ); }
+    m_pRenderThread->cancel();
+    m_pRenderThread->waitForIdle();
+    m_frameStillDrawing = false;
 
     //Reset audio playback engine
     //m_pAudioPlayback->resetAudioEngine();
@@ -1039,10 +1040,9 @@ int MainWindow::openMlv( QString fileName )
     killTimer( m_timerId );
     m_dontDraw = true;
 
-    //Waiting for thread being idle for not freeing used memory
-    while( !m_pRenderThread->isIdle() ) QThread::msleep( 1 );
-    //Waiting for frame ready because it works with m_pMlvObject
-    while( m_frameStillDrawing ) { qApp->processEvents(); QThread::msleep( 1 ); }
+    m_pRenderThread->cancel();
+    m_pRenderThread->waitForIdle();
+    m_frameStillDrawing = false;
 
     //Reset audio engine
     m_pAudioPlayback->resetAudioEngine();
@@ -8700,7 +8700,9 @@ void MainWindow::renameActiveClip( void )
     {
         m_fileLoaded = false;
         m_dontDraw = true;
-        while( !m_pRenderThread->isIdle() || m_frameStillDrawing ) { qApp->processEvents(); QThread::msleep( 1 ); }
+        m_pRenderThread->cancel();
+        m_pRenderThread->waitForIdle();
+        m_frameStillDrawing = false;
         m_pAudioPlayback->resetAudioEngine();
         freeMlvObject( m_pMlvObject );
         m_pMlvObject = initMlvObject();

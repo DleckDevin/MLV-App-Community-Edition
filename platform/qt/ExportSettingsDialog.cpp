@@ -608,9 +608,13 @@ void ExportSettingsDialog::on_comboBoxSmoothing_currentIndexChanged(int index)
     {
         ui->checkBoxHdrBlending->setEnabled( false );
         ui->checkBoxHdrBlending->setChecked( false );
-        if( !m_applyingPreset )
-            QMessageBox::warning( this, "MLVApp", tr( "This option is very slow and runs when export progressbar is at 100%!\nIt won't bring good results in shots with much movement and much detail." ) );
     }
+}
+
+void ExportSettingsDialog::on_comboBoxSmoothing_activated( int index )
+{
+    if( index != 0 && !m_applyingPreset )
+        QMessageBox::warning( this, "MLVApp", tr( "This option is very slow and runs when export progressbar is at 100%!\nIt won't bring good results in shots with much movement and much detail." ) );
 }
 
 //Add a new export preset

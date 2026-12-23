@@ -153,17 +153,16 @@ void setAppCurrentClipNoClip()
 /* This is now a function so that it can be accessedd from any part of the app, not just a button press */
 int setAppNewMlvClip(char * mlvPath)
 {
-    /* Setting app ttle to MLV file name... */
-    char * mlvFileName = mlvPath;
-    char * extension = mlvPath + strlen(mlvPath) - 3;
-    int clipNameStart = strlen(mlvPath) - 1;
+    if (mlvPath == NULL) return 1;
 
-    /* Point to just name */
-    while (mlvPath[clipNameStart] != '/')
-    {
-        mlvFileName = mlvPath + clipNameStart;
-        clipNameStart--;
-    }
+    /* Setting app ttle to MLV file name... */
+    const size_t pathLength = strlen(mlvPath);
+    if (pathLength < 4) return 1;
+
+    char * mlvFileName = strrchr(mlvPath, '/');
+    if (mlvFileName == NULL) mlvFileName = mlvPath;
+    else mlvFileName++;
+    char * extension = mlvPath + pathLength - 3;
 
     /* Only allow if file has MLV extension */
     if ( !( (extension[0] == 'm' && extension[1] == 'l' && extension[2] == 'v') ||
@@ -172,7 +171,7 @@ int setAppNewMlvClip(char * mlvPath)
         return 1;
     }
 
-    strcpy(App->MLVClipName, mlvFileName);
+    snprintf(App->MLVClipName, sizeof(App->MLVClipName), "%s", mlvFileName);
 
     /* Set app name to include MLV clip's name */
     [App->window setTitle: [NSString stringWithFormat: @ APP_NAME " | %s", mlvFileName]];

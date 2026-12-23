@@ -90,12 +90,18 @@ jobs:
             --desktop-file="$appdir/usr/share/applications/mlvapp.desktop" \
             --icon-file="$appdir/usr/share/icons/hicolor/512x512/apps/MLVAPP.png" \
             --plugin qt --output appimage --verbosity 1
+          mapfile -t generated_appimages < <(find "$GITHUB_WORKSPACE" -maxdepth 1 -type f -name '*.AppImage' -print)
+          if (( ${#generated_appimages[@]} != 1 )); then
+            printf 'Expected exactly one generated AppImage, found %s:\n' "${#generated_appimages[@]}" >&2
+            printf '%s\n' "${generated_appimages[@]}" >&2
+            exit 1
+          fi
           if [[ "$GITHUB_REF" == refs/tags/ce-v* ]]; then
             version="$GITHUB_REF_NAME"
           else
             version="manual-${GITHUB_SHA:0:12}"
           fi
-          cp "$build/MLV_App-x86_64.AppImage" \
+          cp "${generated_appimages[0]}" \
             "$RUNNER_TEMP/MLVAppCE-${version}-linux-x86_64.AppImage"
           sha256sum "$RUNNER_TEMP/MLVAppCE-${version}-linux-x86_64.AppImage" \
             > "$RUNNER_TEMP/MLVAppCE-${version}-linux-x86_64.AppImage.sha256"
@@ -104,8 +110,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          appimage=$(find "$RUNNER_TEMP" -maxdepth 1 -name 'MLVAppCE-*-linux-x86_64.AppImage' -print -quit)
-          test -n "$appimage"
+          mapfile -t appimages < <(find "$RUNNER_TEMP" -maxdepth 1 -type f -name 'MLVAppCE-*-linux-x86_64.AppImage' -print)
+          if (( ${#appimages[@]} != 1 )); then
+            printf 'Expected exactly one packaged AppImage, found %s:\n' "${#appimages[@]}" >&2
+            printf '%s\n' "${appimages[@]}" >&2
+            exit 1
+          fi
+          appimage="${appimages[0]}"
           QT_QPA_PLATFORM=offscreen "$appimage" --list-scripts --json
           file "$appimage" | grep -q 'x86-64'
 
@@ -126,7 +137,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          appimage=$(find "$RUNNER_TEMP" -maxdepth 1 -name 'MLVAppCE-*-linux-x86_64.AppImage' -print -quit)
+          mapfile -t appimages < <(find "$RUNNER_TEMP" -maxdepth 1 -type f -name 'MLVAppCE-*-linux-x86_64.AppImage' -print)
+          if (( ${#appimages[@]} != 1 )); then
+            printf 'Expected exactly one release AppImage, found %s:\n' "${#appimages[@]}" >&2
+            printf '%s\n' "${appimages[@]}" >&2
+            exit 1
+          fi
+          appimage="${appimages[0]}"
           checksum="$appimage.sha256"
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "$appimage" "$checksum" \

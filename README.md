@@ -87,7 +87,7 @@ mlvapp --run-script NAME [--script-dir DIRECTORY] [--context-dir DIRECTORY]
 
 ### MLV App CE
 
-- **Downloads:** [CE Releases](https://github.com/DleckDevin/MLV-App-Community-Edition/releases) — Linux Qt6 AppImages are the first automated release target.
+- **Downloads:** [CE Releases](https://github.com/DleckDevin/MLV-App-Community-Edition/releases) — each tagged Linux release publishes one complete Qt6 x86-64 AppImage plus its `.sha256` checksum. Download that single AppImage directly; no terminal reassembly is required.
 - **Issues:** [CE issue tracker](https://github.com/DleckDevin/MLV-App-Community-Edition/issues) — include the CE tag, operating system, Qt major version, source clip type, and export path.
 - **Documentation:** [in-app user manual](platform/qt/help/help.htm), [build guide](docs/BUILDING.md), and [troubleshooting](docs/TROUBLESHOOTING.md).
 - **Automation policy:** tagged `ce-v*` builds publish releases; manual builds create short-retention artifacts; pull requests and ordinary pushes do not consume build minutes.

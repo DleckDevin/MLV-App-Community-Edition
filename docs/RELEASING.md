@@ -17,6 +17,7 @@ This checklist is for maintainers of MLV App Community Edition and downstream fo
 - [ ] Start from a clean checkout at the intended release commit. Confirm that no camera media, local Qt Creator files, or generated build output is included.
 - [ ] Build the primary Qt target locally first. For the current automated Linux release path, use `.github/workflows/release-linux.yml`; the legacy platform workflows are manual-only.
 - [ ] Confirm the package contains the external tools required by the advertised workflow: FFmpeg for video/audio export and `raw2mlv` for `Transcode and Import`.
+- [ ] Confirm the GitHub Release contains exactly one complete Linux AppImage and one adjacent `.sha256` checksum; split terminal attachment parts are not release artifacts.
 - [ ] On Linux, verify the AppImage includes the Qt multimedia plugins and that the extracted `usr/bin` layout still contains the tools. On Windows, verify Qt DLLs, MinGW/OpenSSL DLLs, `ffmpeg.exe`, and `raw2mlv.exe`. On macOS, verify the deployed `.app` contains the architecture-matched `ffmpeg` and `raw2mlv` binaries.
 - [ ] Run `macdeployqt` for macOS bundles and test the `.app` before creating or distributing the DMG.
 - [ ] If using the legacy helper in `osx_installer/`, update the hard-coded `v1.16` filename and volume label in `osx_installer/BuildInstaller.sh`, stage the deployed app under `osx_installer/app/`, and provide the expected `create-dmg-master` tool. Prefer the current macOS GitHub Actions workflows for normal releases.

@@ -33,12 +33,20 @@ extern godObject_t * App;
 /* This is a function as it may be used in more than one place */
 void sessionAddNewMlvClip(char * mlvPathString)
 {
+    if (mlvPathString == NULL)
+    {
+        NSLog(@"MLV path is missing.");
+        return;
+    }
+    if (strlen(mlvPathString) >= 4096)
+        NSLog(@"MLV path is too long; truncating it.");
+
     /* Save current clip settings */
     saveClipInfo(App->session.clipInfo + App->session.currentClip);
     App->session.currentClip = App->session.clipCount++;
     App->session.clipInfo = realloc(App->session.clipInfo, sizeof(clipInfo_t) * App->session.clipCount);
     setDefaultsClip(App->session.clipInfo + App->session.currentClip);
-    strncpy(App->session.clipInfo[App->session.currentClip].path, mlvPathString, 4096);
+    snprintf(App->session.clipInfo[App->session.currentClip].path, sizeof(App->session.clipInfo[App->session.currentClip].path), "%s", mlvPathString);
 }
 
 /* Copy current settings to a clipinfo_t struct */
@@ -291,8 +299,14 @@ void appLoadSession(char * sessionPath)
                 pl -= ps; /* We need length, not end position */
 
                 char path[4096];
-                strncpy(path, text+ps, pl);
-                path[pl] = 0;
+                size_t pathLength = (size_t)pl;
+                if (pathLength >= sizeof(path))
+                {
+                    NSLog(@"Session clip path is too long; truncating it.");
+                    pathLength = sizeof(path) - 1;
+                }
+                memcpy(path, text + ps, pathLength);
+                path[pathLength] = 0;
                 NSLog(@"Adding clip %s to session.", path);
                 sessionAddNewMlvClip((char *)path);
                 clipInfo_t * clip = App->session.clipInfo + App->session.currentClip;

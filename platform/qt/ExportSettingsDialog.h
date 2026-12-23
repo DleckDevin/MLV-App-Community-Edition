@@ -164,6 +164,7 @@ private slots:
     void on_comboBoxPostExportScript_currentTextChanged(const QString &arg1);
     void on_checkBoxHdrBlending_toggled(bool checked);
     void on_comboBoxSmoothing_currentIndexChanged(int index);
+    void on_comboBoxSmoothing_activated(int index);
 
     void on_toolButtonAddPreset_clicked();
     void on_toolButtonDeletePreset_clicked();

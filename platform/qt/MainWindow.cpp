@@ -3416,54 +3416,58 @@ void MainWindow::startExportCdng(QString fileName)
 #endif
     std::vector<dngObject_t *> workers( cDngThreads, nullptr );
     std::atomic<bool> stopWorkers{ m_exportAbortPressed || m_pStatusDialog->isPaused() };
-    QElapsedTimer uiTimer;
-    uiTimer.start();
+    const uint32_t batchSize = static_cast<uint32_t>( cDngThreads * 2 );
 
-    #pragma omp parallel for schedule(dynamic) num_threads(cDngThreads)
-    for( uint32_t frame = start; frame < end; frame++ )
+    for( uint32_t batchStart = start; batchStart < end && !stopWorkers.load(); )
     {
-        if( exportError.load() || stopWorkers.load() ||
-            m_pExportedFramesArray[frame - start] )
+        uint32_t batchEnd = batchStart + batchSize;
+        if( batchEnd < batchStart || batchEnd > end ) batchEnd = end;
+
+        #pragma omp parallel for schedule(dynamic) num_threads(cDngThreads)
+        for( uint32_t frame = batchStart; frame < batchEnd; frame++ )
         {
-            continue;
-        }
+            if( exportError.load() || stopWorkers.load() ||
+                m_pExportedFramesArray[frame - start] )
+            {
+                continue;
+            }
 
 #ifdef _OPENMP
-        const int worker = omp_get_thread_num();
+            const int worker = omp_get_thread_num();
 #else
-        const int worker = 0;
+            const int worker = 0;
 #endif
-        dngObject_t *&cinemaDng = workers[worker];
-        if( !cinemaDng ) cinemaDng = initDngObject( m_pMlvObject, rawState, exportFps, picAR );
+            dngObject_t *&cinemaDng = workers[worker];
+            if( !cinemaDng ) cinemaDng = initDngObject( m_pMlvObject, rawState, exportFps, picAR );
 
-        const QString filePathNr = m_cdngStagingPath + "/" + prefix + "_" +
-            QString::number( getMlvFrameNumber( m_pMlvObject, frame ) ).rightJustified( 6, '0' ) + ".dng";
+            const QString filePathNr = m_cdngStagingPath + "/" + prefix + "_" +
+                QString::number( getMlvFrameNumber( m_pMlvObject, frame ) ).rightJustified( 6, '0' ) + ".dng";
 
-        //Save cDNG frame
+            //Save cDNG frame
 #ifdef Q_OS_UNIX
-        int error = saveDngFrame( m_pMlvObject, cinemaDng, frame, filePathNr.toUtf8().data(), propertiesPath.constData() );
+            int error = saveDngFrame( m_pMlvObject, cinemaDng, frame, filePathNr.toUtf8().data(), propertiesPath.constData() );
 #else
-        int error = saveDngFrame( m_pMlvObject, cinemaDng, frame, filePathNr.toLatin1().data(), propertiesPath.constData() );
+            int error = saveDngFrame( m_pMlvObject, cinemaDng, frame, filePathNr.toLatin1().data(), propertiesPath.constData() );
 #endif
 
-        if( error )
-        {
-            if( !exportError.exchange( 1 ) ) errorFrame = getMlvFrameNumber( m_pMlvObject, frame );
-        }
-        else
-        {
-            exportedFrames++;
-            m_pExportedFramesArray[frame - start] = 1;
+            if( error )
+            {
+                if( !exportError.exchange( 1 ) ) errorFrame = getMlvFrameNumber( m_pMlvObject, frame );
+            }
+            else
+            {
+                exportedFrames++;
+                m_pExportedFramesArray[frame - start] = 1;
+            }
+
         }
 
-        // Only the main GUI thread (thread 0) processes Qt events, throttled to 100ms
-        if( worker == 0 && uiTimer.elapsed() >= 100 )
-        {
-            uiTimer.restart();
-            updateProgress();
-            qApp->processEvents();
-            stopWorkers = m_exportAbortPressed || m_pStatusDialog->isPaused();
-        }
+        updateProgress();
+        qApp->processEvents();
+        checkDiskFull( pathName, false );
+        stopWorkers = m_exportAbortPressed || m_pStatusDialog->isPaused() || exportError.load();
+        if( batchEnd == end ) break;
+        batchStart = batchEnd;
     }
     for( auto *worker : workers ) freeDngObject( worker );
 

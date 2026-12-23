@@ -81,6 +81,44 @@ private slots:
         QCOMPARE( presetList->count(), 1 );
         QCOMPARE( smoothing->currentIndex(), 1 );
     }
+
+    void selectingRenamingAndDeletingPresetsKeepsRowsInOrder()
+    {
+        ExportSettingsDialog dialog;
+        dialog.show();
+
+        QComboBox *smoothing = dialog.findChild<QComboBox *>( "comboBoxSmoothing" );
+        QToolButton *addPreset = dialog.findChild<QToolButton *>( "toolButtonAddPreset" );
+        QToolButton *deletePreset = dialog.findChild<QToolButton *>( "toolButtonDeletePreset" );
+        QListWidget *presetList = dialog.findChild<QListWidget *>( "listWidget" );
+        QVERIFY( smoothing );
+        QVERIFY( addPreset );
+        QVERIFY( deletePreset );
+        QVERIFY( presetList );
+        QVERIFY( smoothing->count() > 1 );
+
+        smoothing->setCurrentIndex( 1 );
+        QTest::mouseClick( addPreset, Qt::LeftButton );
+        QCOMPARE( presetList->count(), 1 );
+
+        presetList->item( 0 )->setText( "First Preset" );
+        smoothing->setCurrentIndex( 0 );
+        QTest::mouseClick( addPreset, Qt::LeftButton );
+        QCOMPARE( presetList->count(), 2 );
+
+        QCOMPARE( presetList->item( 0 )->text(), QString( "First Preset" ) );
+        QCOMPARE( presetList->currentRow(), 1 );
+
+        presetList->setCurrentRow( 0 );
+        QCOMPARE( smoothing->currentIndex(), 1 );
+        presetList->setCurrentRow( 1 );
+        QCOMPARE( smoothing->currentIndex(), 0 );
+
+        QTest::mouseClick( deletePreset, Qt::LeftButton );
+        QCOMPARE( presetList->count(), 1 );
+        QCOMPARE( presetList->currentRow(), 0 );
+        QCOMPARE( presetList->item( 0 )->text(), QString( "First Preset" ) );
+    }
 };
 
 QTEST_MAIN( ExportSettingsDialogTest )

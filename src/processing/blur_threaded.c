@@ -6,43 +6,55 @@
  */
 
 #include "blur_threaded.h"
+#include <limits.h>
 #include <pthread.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #define MIN(a,b) (((a)<(b))?(a):(b))
 #define MAX(a,b) (((a)>(b))?(a):(b))
 
-uint16_t * __restrict m_in;
-uint16_t * __restrict m_temp;
-int m_width;
-int m_height;
-int m_radius;
-uint8_t m_threads;
+typedef struct {
+    uint16_t *in;
+    uint16_t *temp;
+    int width;
+    int height;
+    int radius;
+    uint8_t threads;
+} blur_context_t;
+
+typedef struct {
+    blur_context_t *context;
+    int thread_num;
+} blur_thread_arg_t;
 
 void* horizontal_blur(void* tnum)
 {
+    blur_thread_arg_t *argument = tnum;
+    blur_context_t *context = argument->context;
     /* Row length */
-    int rl = m_width * 3;
-    int radius_x = m_radius*3;
-    int blur_diameter = m_radius*2+1;
-    int thread_num = (int)tnum;
-    int start = (m_height / m_threads) * thread_num;
+    int rl = context->width * 3;
+    int radius_x = context->radius * 3;
+    int blur_diameter = context->radius * 2 + 1;
+    int thread_num = argument->thread_num;
+    int start = (context->height / context->threads) * thread_num;
     int end;
-    if (thread_num == m_threads - 1)
-        end = m_height;
+    if (thread_num == context->threads - 1)
+        end = context->height;
     else
-        end = (m_height / m_threads)*(thread_num + 1);
+        end = (context->height / context->threads)*(thread_num + 1);
 
     /* Offset - do twice on channel '1' and '2' (Cb and Cr) */
-    int limit_x = (m_width-m_radius-1)*3;
+    int limit_x = (context->width-context->radius-1)*3;
     for (int offset = 0; offset < 3; ++offset)
     {
         /* Horizontal blur */
         for (int y = start; y < end; ++y) /* rows */
         {
-            uint16_t * temp_row = m_temp + (y * rl)+offset; /* current row ouptut */
-            uint16_t * row = m_in + (y * rl)+offset; /* current row */
+            uint16_t * temp_row = context->temp + (y * rl)+offset; /* current row ouptut */
+            uint16_t * row = context->in + (y * rl)+offset; /* current row */
 
-            int sum = row[0] * blur_diameter;
+            int64_t sum = (int64_t)row[0] * blur_diameter;
 
             /* Split in to 3 parts to avoid MIN/MAX */
             for (int x = -radius_x; x < radius_x; x+=3)
@@ -71,52 +83,55 @@ void* horizontal_blur(void* tnum)
 
 void* vertical_blur(void* tnum)
 {
+    blur_thread_arg_t *argument = tnum;
+    blur_context_t *context = argument->context;
     //* Row length */
-    int rl = m_width * 3;
-    int blur_diameter = m_radius*2+1;
-    int thread_num = (int)tnum;
-    int start = (m_width / m_threads) * thread_num;
+    int rl = context->width * 3;
+    int blur_diameter = context->radius * 2 + 1;
+    int thread_num = argument->thread_num;
+    int start = (context->width / context->threads) * thread_num;
     int end;
-    if (thread_num == m_threads - 1)
-        end = m_width;
+    if (thread_num == context->threads - 1)
+        end = context->width;
     else
-        end = (m_width / m_threads)*(thread_num + 1);
+        end = (context->width / context->threads)*(thread_num + 1);
 
     for (int offset =0; offset < 3; ++offset)
     {
         /* Vertical blur */
-        int limit_y = m_height-m_radius-1;
+        int limit_y = context->height-context->radius-1;
         for (int x = start; x < end; ++x) /* columns */
         {
-            uint16_t * temp_col = m_in + (x*3);
-            uint16_t * col = m_temp + (x*3);
+            uint16_t * temp_col = context->in + (x*3);
+            uint16_t * col = context->temp + (x*3);
 
-            int sum = m_temp[x*3+offset] * blur_diameter;
+            int64_t sum = (int64_t)context->temp[x*3+offset] * blur_diameter;
 
-            for (int y = -m_radius; y < m_radius; ++y)
+            for (int y = -context->radius; y < context->radius; ++y)
             {
-                sum -= col[MAX((y-m_radius), 0)*rl+offset];
-                sum += col[(y+m_radius+1)*rl+offset];
+                sum -= col[MAX((y-context->radius), 0)*rl+offset];
+                sum += col[(y+context->radius+1)*rl+offset];
                 temp_col[MAX(y, 0)*rl+offset] = sum / blur_diameter;
             }
             {
                 uint16_t * minus = col + (offset);
-                uint16_t * plus = col + ((m_radius*2+1)*rl + offset);
-                uint16_t * temp = temp_col + (m_radius*rl + offset);
+                uint16_t * plus = col + ((context->radius*2+1)*rl + offset);
+                uint16_t * temp = temp_col + (context->radius*rl + offset);
                 uint16_t * end = temp_col + (limit_y*rl + offset);
-                do {
+                while (temp < end)
+                {
                     sum -= *minus;
                     sum += *plus;
                     *temp = sum / blur_diameter;
                     minus += rl;
                     plus += rl;
                     temp += rl;
-                } while (temp < end);
+                }
             }
-            for (int y = limit_y; y < m_height; ++y)
+            for (int y = limit_y; y < context->height; ++y)
             {
-                sum -= col[(y-m_radius)*rl+offset];
-                sum += col[MIN((y+m_radius+1), m_height-1)*rl+offset];
+                sum -= col[(y-context->radius)*rl+offset];
+                sum += col[MIN((y+context->radius+1), context->height-1)*rl+offset];
                 temp_col[y*rl+offset] = sum / blur_diameter;
             }
         }
@@ -125,39 +140,57 @@ void* vertical_blur(void* tnum)
     return NULL;
 }
 
+static int run_blur_stage(void *(*worker)(void *), blur_context_t *context)
+{
+    pthread_t thread[context->threads];
+    blur_thread_arg_t arguments[context->threads];
+    int created = 0;
+
+    for (int i = 0; i < context->threads; ++i)
+    {
+        arguments[i].context = context;
+        arguments[i].thread_num = i;
+        if (pthread_create(&thread[i], NULL, worker, &arguments[i]) != 0)
+            break;
+        created++;
+    }
+
+    int success = created == context->threads;
+    for (int i = 0; i < created; ++i)
+    {
+        if (pthread_join(thread[i], NULL) != 0)
+            success = 0;
+    }
+
+    return success;
+}
+
 /* Box blur threaded*/
 void blur_image_threaded( uint16_t * __restrict in,
                  uint16_t * __restrict temp,
                  int width, int height, int radius,
                  uint8_t threads )
 {
-    m_in = in;
-    m_temp = temp;
-    m_width = width;
-    m_height = height;
-    m_radius = radius;
-    m_threads = threads;
-    int i;
+    if (!in || !temp || width <= 0 || height <= 0 || radius <= 0 || threads == 0)
+        return;
+    if (width > INT_MAX / 3 || height > INT_MAX / 3)
+        return;
+    if ((size_t)width > SIZE_MAX / (size_t)height ||
+        (size_t)width * (size_t)height > (size_t)INT_MAX / 3)
+        return;
+    if (radius > (width - 1) / 2 || radius > (height - 1) / 2)
+        return;
 
-    pthread_t thread[threads];
-    pthread_attr_t attr;
+    blur_context_t context = {
+        in,
+        temp,
+        width,
+        height,
+        radius,
+        threads
+    };
 
-    pthread_attr_init(&attr);
-    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_JOINABLE);
-
-    /* Create and run the threads */
-    for (i=0; i<threads; i++)
-            pthread_create(&thread[i], &attr, horizontal_blur, (void *) i);
-
-    /* Join the threads - barrier*/
-    for (i=0; i<threads; i++)
-            pthread_join(thread[i], NULL);
-
-    for (i=0; i<threads; i++)
-            pthread_create(&thread[i], &attr, vertical_blur, (void *) i);
-
-    for (i=0; i<threads; i++)
-            pthread_join(thread[i], NULL);
-
-    return;
+    if (!run_blur_stage(horizontal_blur, &context))
+        return;
+    run_blur_stage(vertical_blur, &context);
 }

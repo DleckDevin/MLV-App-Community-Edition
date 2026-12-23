@@ -10,6 +10,7 @@
 #include <string>
 
 #include "maddy/blockparser.h"
+#include "maddy/htmlutils.h"
 
 // -----------------------------------------------------------------------------
 
@@ -88,6 +89,11 @@ protected:
   void
   parseBlock(std::string& line) override
   {
+    if (!line.empty())
+    {
+      line = EscapeHtmlText(line);
+    }
+
     if (!this->isStarted)
     {
       line = "<p>" + line + " ";

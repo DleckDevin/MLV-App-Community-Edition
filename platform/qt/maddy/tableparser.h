@@ -11,6 +11,7 @@
 #include <regex>
 
 #include "maddy/blockparser.h"
+#include "maddy/htmlutils.h"
 
 // -----------------------------------------------------------------------------
 
@@ -59,7 +60,8 @@ public:
   IsStartingLine(const std::string& line)
   {
     static std::string matchString("|table>");
-    return line == matchString;
+    static std::string escapedMatchString("|table&gt;");
+    return line == matchString || line == escapedMatchString;
   }
 
   /**
@@ -74,7 +76,7 @@ public:
   void
   AddLine(std::string& line) override
   {
-    if (!this->isStarted && line == "|table>")
+    if (!this->isStarted && (line == "|table>" || line == "|table&gt;"))
     {
       this->isStarted = true;
       return;
@@ -89,7 +91,7 @@ public:
         return;
       }
 
-      if (line == "|<table")
+      if (line == "|<table" || line == "|&lt;table")
       {
         static std::string emptyLine = "";
         this->parseBlock(emptyLine);
@@ -108,6 +110,7 @@ public:
 
       while (std::getline(streamToSplit, segment, '|'))
       {
+        segment = EscapeHtmlText(segment);
         this->parseLine(segment);
         this->table[this->currentBlock][this->currentRow].push_back(segment);
       }
@@ -128,6 +131,17 @@ public:
   IsFinished() const override
   {
     return this->isFinished;
+  }
+
+  void
+  Finish() override
+  {
+    if (this->isStarted && !this->isFinished)
+    {
+      static std::string emptyLine = "";
+      this->parseBlock(emptyLine);
+      this->isFinished = true;
+    }
   }
 
 protected:

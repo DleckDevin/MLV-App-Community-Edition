@@ -7,6 +7,7 @@
 
 #include "spline.h"
 #include <stdlib.h>
+#include <exception>
 #include <vector>
 
 //Calculate a 1d cubic spline function via C++ library
@@ -15,6 +16,11 @@
 //return 0 - no error
 int spline1dccc( float *xi, float *yi, int *nin, float *xo, float *yo, int *nout )
 {
+    if (!xi || !yi || !nin || !nout || *nin < 2 || *nout < 0 ||
+        (*nout > 0 && (!xo || !yo)))
+        return -1;
+
+    try {
     //no equal x values at points
     float last = xi[0];
     for( int i = 1; i < *nin; i++ )
@@ -37,6 +43,11 @@ int spline1dccc( float *xi, float *yi, int *nin, float *xo, float *yo, int *nout
     for( int i = 0; i < *nout; i++ )
     {
         yo[i] = s( xo[i] );
+    }
+    } catch (const std::exception &) {
+        return -1;
+    } catch (...) {
+        return -1;
     }
     return 0;
 }

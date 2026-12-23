@@ -7,9 +7,11 @@
 // -----------------------------------------------------------------------------
 
 #include <string>
+#include <vector>
 #include <regex>
 
 #include "maddy/lineparser.h"
+#include "maddy/htmlutils.h"
 
 // -----------------------------------------------------------------------------
 
@@ -41,15 +43,22 @@ public:
   void
   Parse(std::string& line) override
   {
-    static std::vector<std::regex> res
+    static const std::vector<std::regex> expressions
     {
       std::regex{"(?!.*`.*|.*<code>.*)\\*\\*(?!.*`.*|.*<\\/code>.*)([^\\*\\*]*)\\*\\*(?!.*`.*|.*<\\/code>.*)"},
       std::regex{"(?!.*`.*|.*<code>.*)__(?!.*`.*|.*<\\/code>.*)([^__]*)__(?!.*`.*|.*<\\/code>.*)"}
     };
-    static std::string replacement = "<strong>$1</strong>";
-    for (const auto& re : res)
+
+    for (const auto& expression : expressions)
     {
-      line = std::regex_replace(line, re, replacement);
+      line = ReplaceRegexMatches(
+        line,
+        expression,
+        [](const std::smatch& match)
+        {
+          return "<strong>" + EscapeHtmlText(match[1].str()) + "</strong>";
+        }
+      );
     }
   }
 }; // class StrongParser

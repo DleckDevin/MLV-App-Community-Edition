@@ -6,6 +6,8 @@
 
 // -----------------------------------------------------------------------------
 
+#include <cstddef>
+
 namespace maddy {
 
 // -----------------------------------------------------------------------------
@@ -19,10 +21,14 @@ struct ParserConfig
 {
   bool isEmphasizedParserEnabled;
   bool isHTMLWrappedInParagraph;
+  std::size_t maxNestingDepth;
+  std::size_t maxLineLength;
 
   ParserConfig()
     : isEmphasizedParserEnabled(true)
     , isHTMLWrappedInParagraph(true)
+    , maxNestingDepth(64)
+    , maxLineLength(1024 * 1024)
   {}
 }; // class ParserConfig
 

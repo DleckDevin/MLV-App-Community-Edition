@@ -10,6 +10,7 @@
 #include <regex>
 
 #include "maddy/lineparser.h"
+#include "maddy/htmlutils.h"
 
 // -----------------------------------------------------------------------------
 
@@ -40,8 +41,15 @@ public:
   Parse(std::string& line) override
   {
     static std::regex re("(?!.*`.*|.*<code>.*)\\*(?!.*`.*|.*<\\/code>.*)([^\\*]*)\\*(?!.*`.*|.*<\\/code>.*)");
-    static std::string replacement = "<i>$1</i>";
-    line = std::regex_replace(line, re, replacement);
+
+    line = ReplaceRegexMatches(
+      line,
+      re,
+      [](const std::smatch& match)
+      {
+        return "<i>" + EscapeHtmlText(match[1].str()) + "</i>";
+      }
+    );
   }
 }; // class ItalicParser
 

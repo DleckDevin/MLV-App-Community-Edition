@@ -10,6 +10,7 @@
 #include <regex>
 
 #include "maddy/lineparser.h"
+#include "maddy/htmlutils.h"
 
 // -----------------------------------------------------------------------------
 
@@ -40,9 +41,15 @@ public:
   Parse(std::string& line) override
   {
     static std::regex re("(?!.*`.*|.*<code>.*)\\~\\~(?!.*`.*|.*<\\/code>.*)([^\\~]*)\\~\\~(?!.*`.*|.*<\\/code>.*)");
-    static std::string replacement = "<s>$1</s>";
 
-    line = std::regex_replace(line, re, replacement);
+    line = ReplaceRegexMatches(
+      line,
+      re,
+      [](const std::smatch& match)
+      {
+        return "<s>" + EscapeHtmlText(match[1].str()) + "</s>";
+      }
+    );
   }
 }; // class StrikeThroughParser
 

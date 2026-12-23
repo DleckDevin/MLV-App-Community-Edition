@@ -351,17 +351,22 @@ static void frame_index_sort(frame_index_t *frame_index, uint32_t entries)
 /* Unpack or decompress original raw data */
 int getMlvRawFrameUint16(mlvObject_t * video, uint64_t frameIndex, uint16_t * unpackedFrame)
 {
-    if (!unpackedFrame || frameIndex >= video->frames || !video->video_index) return 1;
+    if (!video || !unpackedFrame || frameIndex >= video->frames || !video->video_index ||
+        video->filenum <= 0 || !video->file || !video->main_file_mutex) return 1;
     int bitdepth = video->RAWI.raw_info.bits_per_pixel;
     int width = video->RAWI.xRes;
     int height = video->RAWI.yRes;
-    int pixels_count = width * height;
+    uint64_t pixels = (uint64_t)(uint32_t)width * (uint32_t)height;
+    if (width <= 0 || height <= 0 || bitdepth <= 0 || bitdepth > 16 ||
+        pixels > INT_MAX / 3 || pixels > SIZE_MAX / (3 * sizeof(float))) return 1;
+    int pixels_count = (int)pixels;
 
     int chunk = video->video_index[frameIndex].chunk_num;
     uint32_t frame_size = video->video_index[frameIndex].frame_size;
     uint64_t frame_offset = video->video_index[frameIndex].frame_offset;
     uint64_t frame_header_offset = video->video_index[frameIndex].block_offset;
-    if (chunk >= video->filenum || (!(isMcrawLoaded(video)) && frame_size < minimum_frame_size(&video->MLVI, &video->RAWI))) return 1;
+    if (chunk < 0 || chunk >= video->filenum || !video->file[chunk] ||
+        (!(isMcrawLoaded(video)) && frame_size < minimum_frame_size(&video->MLVI, &video->RAWI))) return 1;
 
     /* How many bytes is RAW frame */
     size_t raw_frame_size = (size_t)packed_raw_size((uint64_t)width * height, bitdepth);
@@ -1267,8 +1272,20 @@ static int load_mapp(mlvObject_t *video, const char *path, const mapp_source_t *
     {
         uint16_t chunk = metadata.info_index.chunk_num;
         uint64_t offset = metadata.info_index.block_offset;
-        if (memcmp(metadata.INFO.blockType, "INFO", 4) || metadata.INFO.blockSize < sizeof(metadata.INFO) ||
-            chunk >= header.chunks || offset > sources[chunk].size || metadata.INFO.blockSize > sources[chunk].size - offset) goto invalid;
+        mlv_info_hdr_t info;
+        if (chunk >= header.chunks || offset < sources[chunk].header.blockSize || offset >= sources[chunk].size ||
+            metadata.INFO.blockSize > sources[chunk].size - offset ||
+            !read_chunk_at(video, chunk, offset, &info, sizeof(info)) ||
+            !valid_block_header((const mlv_hdr_t *)&info, "INFO", metadata.INFO.blockSize, sizeof(info))) goto invalid;
+    }
+    if (metadata.DARK.blockSize)
+    {
+        mlv_dark_hdr_t dark;
+        if (!header.chunks || metadata.DARK.blockSize < sizeof(dark) ||
+            header.df_offset < sources[0].header.blockSize || header.df_offset >= sources[0].size ||
+            metadata.DARK.blockSize > sources[0].size - header.df_offset ||
+            !read_chunk_at(video, 0, header.df_offset, &dark, sizeof(dark)) ||
+            !valid_block_header((const mlv_hdr_t *)&dark, "DARK", metadata.DARK.blockSize, sizeof(dark))) goto invalid;
     }
     if (header.curve.blockSize)
     {

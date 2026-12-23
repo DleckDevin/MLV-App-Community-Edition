@@ -10,6 +10,7 @@
 #include <regex>
 
 #include "maddy/lineparser.h"
+#include "maddy/htmlutils.h"
 
 // -----------------------------------------------------------------------------
 
@@ -40,9 +41,15 @@ public:
   Parse(std::string& line) override
   {
     static std::regex re("`([^`]*)`");
-    static std::string replacement = "<code>$1</code>";
 
-    line = std::regex_replace(line, re, replacement);
+    line = ReplaceRegexMatches(
+      line,
+      re,
+      [](const std::smatch& match)
+      {
+        return "<code>" + EscapeHtmlText(match[1].str()) + "</code>";
+      }
+    );
   }
 }; // class InlineCodeParser
 

@@ -31,6 +31,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
+#include <stdint.h>
+#include <pthread.h>
 
 #if defined(__linux) || defined(__APPLE__)
 #include <locale.h>
@@ -38,10 +41,23 @@
 
 #define LOOKUP_SIZE 4096
 
+static double genann_sigmoid_interval;
+static double genann_sigmoid_lookup[LOOKUP_SIZE];
+static pthread_once_t genann_sigmoid_once = PTHREAD_ONCE_INIT;
+
 double genann_act_sigmoid(double a) {
     if (a < -45.0) return 0.0;
     if (a > 45.0) return 1.0;
     return 1.0 / (1.0 + exp(-a));
+}
+
+static void genann_initialize_sigmoid_lookup(void)
+{
+    const double min = -15.0;
+    const double max = 15.0;
+    genann_sigmoid_interval = (max - min) / LOOKUP_SIZE;
+    for (int i = 0; i < LOOKUP_SIZE; ++i)
+        genann_sigmoid_lookup[i] = genann_act_sigmoid(min + genann_sigmoid_interval * i);
 }
 
 
@@ -50,28 +66,21 @@ double genann_act_sigmoid_cached(double a) {
      * delete this entire function and replace references
      * of genann_act_sigmoid_cached to genann_act_sigmoid
      */
-    const double min = -15.0;
-    const double max = 15.0;
-    static double interval;
-    static int initialized = 0;
-    static double lookup[LOOKUP_SIZE];
+    if (pthread_once(&genann_sigmoid_once, genann_initialize_sigmoid_lookup) != 0)
+        return genann_act_sigmoid(a);
 
-    /* Calculate entire lookup table on first run. */
-    if (!initialized) {
-        interval = (max - min) / LOOKUP_SIZE;
-        int i;
-        for (i = 0; i < LOOKUP_SIZE; ++i) {
-            lookup[i] = genann_act_sigmoid(min + interval * i);
-        }
-        /* This is down here to make this thread safe. */
-        initialized = 1;
-    }
+    if (!(a == a))
+        return a;
+    if (a <= -15.0)
+        return genann_sigmoid_lookup[0];
+    if (a >= 15.0)
+        return genann_sigmoid_lookup[LOOKUP_SIZE-1];
 
     int i;
-    i = (int)((a-min)/interval+0.5);
-    if (i <= 0) return lookup[0];
-    if (i >= LOOKUP_SIZE) return lookup[LOOKUP_SIZE-1];
-    return lookup[i];
+    i = (int)((a + 15.0) / genann_sigmoid_interval + 0.5);
+    if (i <= 0) return genann_sigmoid_lookup[0];
+    if (i >= LOOKUP_SIZE) return genann_sigmoid_lookup[LOOKUP_SIZE-1];
+    return genann_sigmoid_lookup[i];
 }
 
 
@@ -92,14 +101,63 @@ genann *genann_init(int inputs, int hidden_layers, int hidden, int outputs) {
     if (hidden_layers > 0 && hidden < 1) return 0;
 
 
-    const int hidden_weights = hidden_layers ? (inputs+1) * hidden + (hidden_layers-1) * (hidden+1) * hidden : 0;
-    const int output_weights = (hidden_layers ? (hidden+1) : (inputs+1)) * outputs;
-    const int total_weights = (hidden_weights + output_weights);
+    if (inputs == INT_MAX || hidden == INT_MAX || outputs == INT_MAX || hidden_layers == INT_MAX)
+        return 0;
 
-    const int total_neurons = (inputs + hidden * hidden_layers + outputs);
+    size_t hidden_weights = 0;
+    if (hidden_layers) {
+        if ((size_t)hidden > SIZE_MAX / ((size_t)inputs + 1))
+            return 0;
+        hidden_weights = ((size_t)inputs + 1) * (size_t)hidden;
+        if (hidden_layers > 1) {
+            size_t connector_count = (size_t)hidden_layers - 1;
+            if (connector_count > SIZE_MAX / ((size_t)hidden + 1))
+                return 0;
+            connector_count *= (size_t)hidden + 1;
+            if (connector_count > SIZE_MAX / (size_t)hidden)
+                return 0;
+            connector_count *= (size_t)hidden;
+            if (hidden_weights > SIZE_MAX - connector_count)
+                return 0;
+            hidden_weights += connector_count;
+        }
+    }
+    size_t output_count = (size_t)(hidden_layers ? hidden + 1 : inputs + 1);
+    if ((size_t)outputs > SIZE_MAX / output_count)
+        return 0;
+    size_t output_weights = output_count * (size_t)outputs;
+    if (hidden_weights > SIZE_MAX - output_weights)
+        return 0;
+    size_t total_weights = hidden_weights + output_weights;
+    size_t hidden_neurons = 0;
+    if (hidden_layers) {
+        if ((size_t)hidden_layers > SIZE_MAX / (size_t)hidden)
+            return 0;
+        hidden_neurons = (size_t)hidden * (size_t)hidden_layers;
+    }
+    if ((size_t)inputs > SIZE_MAX - hidden_neurons)
+        return 0;
+    size_t total_neurons = (size_t)inputs + hidden_neurons;
+    if ((size_t)outputs > SIZE_MAX - total_neurons)
+        return 0;
+    total_neurons += (size_t)outputs;
+    if (total_weights > INT_MAX || total_neurons > INT_MAX ||
+        total_neurons < (size_t)inputs)
+        return 0;
+
+    size_t payload = total_weights;
+    if (total_neurons > SIZE_MAX - payload)
+        return 0;
+    payload += total_neurons;
+    size_t delta_neurons = total_neurons - (size_t)inputs;
+    if (delta_neurons > SIZE_MAX - payload)
+        return 0;
+    payload += delta_neurons;
+    if (payload > (SIZE_MAX - sizeof(genann)) / sizeof(double))
+        return 0;
 
     /* Allocate extra size for weights, outputs, and deltas. */
-    const int size = sizeof(genann) + sizeof(double) * (total_weights + total_neurons + (total_neurons - inputs));
+    const size_t size = sizeof(genann) + sizeof(double) * payload;
     genann *ret = malloc(size);
     if (!ret) return 0;
 
@@ -108,8 +166,8 @@ genann *genann_init(int inputs, int hidden_layers, int hidden, int outputs) {
     ret->hidden = hidden;
     ret->outputs = outputs;
 
-    ret->total_weights = total_weights;
-    ret->total_neurons = total_neurons;
+    ret->total_weights = (int)total_weights;
+    ret->total_neurons = (int)total_neurons;
 
     /* Set pointers. */
     ret->weight = (double*)((char*)ret + sizeof(genann));
@@ -127,20 +185,39 @@ genann *genann_init(int inputs, int hidden_layers, int hidden, int outputs) {
 
 genann *genann_read(char *in) {
     int inputs, hidden_layers, hidden, outputs;
+    char *token;
 
-    inputs = atoi(strtok(in, " \t\n"));
-    hidden_layers = atoi(strtok(NULL, " \t\n"));
-    hidden = atoi(strtok(NULL, " \t\n"));
-    outputs = atoi(strtok(NULL, " \t\n"));
+    if (!in)
+        return NULL;
+
+    token = strtok(in, " \t\n");
+    if (!token) return NULL;
+    inputs = atoi(token);
+    token = strtok(NULL, " \t\n");
+    if (!token) return NULL;
+    hidden_layers = atoi(token);
+    token = strtok(NULL, " \t\n");
+    if (!token) return NULL;
+    hidden = atoi(token);
+    token = strtok(NULL, " \t\n");
+    if (!token) return NULL;
+    outputs = atoi(token);
 
     genann *ann = genann_init(inputs, hidden_layers, hidden, outputs);
+    if (!ann)
+        return NULL;
 
 #if defined(__linux) || defined(__APPLE__)
     setlocale( LC_NUMERIC, "C" );
 #endif
     for (int i = 0; i < ann->total_weights; ++i)
     {
-        ann->weight[i] = strtod(strtok(NULL, " \t\n"), NULL);
+        token = strtok(NULL, " \t\n");
+        if (!token) {
+            genann_free(ann);
+            return NULL;
+        }
+        ann->weight[i] = strtod(token, NULL);
     }
 
     return ann;
@@ -148,7 +225,19 @@ genann *genann_read(char *in) {
 
 
 genann *genann_copy(genann const *ann) {
-    const int size = sizeof(genann) + sizeof(double) * (ann->total_weights + ann->total_neurons + (ann->total_neurons - ann->inputs));
+    if (!ann || ann->total_weights < 0 || ann->total_neurons < ann->inputs || ann->inputs < 0)
+        return NULL;
+    size_t payload = (size_t)ann->total_weights;
+    if ((size_t)ann->total_neurons > SIZE_MAX - payload)
+        return NULL;
+    payload += (size_t)ann->total_neurons;
+    size_t delta_neurons = (size_t)ann->total_neurons - (size_t)ann->inputs;
+    if (delta_neurons > SIZE_MAX - payload)
+        return NULL;
+    payload += delta_neurons;
+    if (payload > (SIZE_MAX - sizeof(genann)) / sizeof(double))
+        return NULL;
+    const size_t size = sizeof(genann) + sizeof(double) * payload;
     genann *ret = malloc(size);
     if (!ret) return 0;
 
@@ -164,6 +253,8 @@ genann *genann_copy(genann const *ann) {
 
 
 void genann_randomize(genann *ann) {
+    if (!ann)
+        return;
     int i;
     for (i = 0; i < ann->total_weights; ++i) {
         double r = GENANN_RANDOM();
@@ -180,6 +271,8 @@ void genann_free(genann *ann) {
 
 
 double const *genann_run(genann const *ann, double const *inputs) {
+    if (!ann || !inputs)
+        return NULL;
     double const *w = ann->weight;
     double *o = ann->output + ann->inputs;
     double const *i = ann->output;
@@ -227,6 +320,8 @@ double const *genann_run(genann const *ann, double const *inputs) {
 
 
 void genann_train(genann const *ann, double const *inputs, double const *desired_outputs, double learning_rate) {
+    if (!ann || !inputs || !desired_outputs)
+        return;
     /* To begin with, we must run the network forward. */
     genann_run(ann, inputs);
 
@@ -350,6 +445,8 @@ void genann_train(genann const *ann, double const *inputs, double const *desired
 
 
 void genann_write(genann const *ann, FILE *out) {
+    if (!ann || !out)
+        return;
     fprintf(out, "%d %d %d %d", ann->inputs, ann->hidden_layers, ann->hidden, ann->outputs);
 
     int i;

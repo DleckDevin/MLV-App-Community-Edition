@@ -1,5 +1,6 @@
 # Name of app in variable for easy changing
 appname = "MLV App"
+VERSION ?= 1.16.0
 
 # List of all objects to link
 objects = main.o video_mlv.o debayer.o amaze_demosaic.o raw_processing.o \
@@ -37,21 +38,22 @@ main :
 # run 'make app' to get a .app bundle
 # we steal masc's Qt ffmpeg :) (remember, ffmpeg is temporary in Cocoa app)
 app :
-	rm $(appname).app; \
+	set -eu; \
+	rm -rf $(appname).app; \
 	$(CC) $(mainflags) generate_info_plist.c -o generate_info_plist; \
-	./generate_info_plist $(appname); \
+	./generate_info_plist $(appname) "$${MLVAPP_VERSION:-$(VERSION)}"; \
 	make main; \
 	rm -rf $(appname).app; \
-	mkdir $(appname).app; \
-	mkdir $(appname).app/Contents; \
-	mkdir $(appname).app/Contents/MacOS; \
-	mkdir $(appname).app/Contents/Resources; \
-	cp -i $(appname) $(appname).app/Contents/MacOS/; \
-	cp -i info.plist $(appname).app/Contents/; \
-	mkdir $(appname).app/Contents/Resources/pixelmaps; \
-	cp ../../src/icon/icon.icns $(appname).app/Contents/Resources/MLV\ App.icns; \
-	rm generate_info_plist; \
-	rm info.plist;
+	mkdir -p $(appname).app; \
+	mkdir -p $(appname).app/Contents; \
+	mkdir -p $(appname).app/Contents/MacOS; \
+	mkdir -p $(appname).app/Contents/Resources; \
+	cp $(appname) $(appname).app/Contents/MacOS/; \
+	cp info.plist $(appname).app/Contents/; \
+	mkdir -p $(appname).app/Contents/Resources/pixelmaps; \
+	cp ../../src/icon/icon.icns $(appname).app/Contents/Resources/MLVAPP.icns; \
+	rm -f generate_info_plist; \
+	rm -f info.plist;
 
 # Actual linking and compiling happens here
 build : $(objects)

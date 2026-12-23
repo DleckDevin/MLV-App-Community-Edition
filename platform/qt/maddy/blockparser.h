@@ -7,11 +7,13 @@
 // -----------------------------------------------------------------------------
 
 #include <functional>
+#include <memory>
 #include <sstream>
 #include <string>
 // windows compatibility includes
 #include <cctype>
 #include <algorithm>
+#include <cstdint>
 
 // -----------------------------------------------------------------------------
 
@@ -104,6 +106,26 @@ public:
    * @return {bool}
    */
   virtual bool IsFinished() const = 0;
+
+  /**
+   * Finish an unfinished block at end of input.
+   */
+  virtual void
+  Finish()
+  {
+    if (this->childParser)
+    {
+      this->childParser->Finish();
+      this->result << this->childParser->GetResult().str();
+      this->childParser = nullptr;
+    }
+
+    if (!this->IsFinished())
+    {
+      std::string emptyLine;
+      this->AddLine(emptyLine);
+    }
+  }
 
   /**
    * GetResult

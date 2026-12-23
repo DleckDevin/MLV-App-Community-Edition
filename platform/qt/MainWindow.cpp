@@ -11376,12 +11376,12 @@ void MainWindow::on_actionOpenWithExternalApplication_triggered( void )
 
 #ifdef Q_OS_OSX     //Code for OSX
     //First check -> select app if fail
-    if( !QDir( m_externalApplicationName ).exists() || m_externalApplicationName.size() == 0 )
+    if( m_externalApplicationName.isEmpty() || !QFileInfo( m_externalApplicationName ).exists() )
     {
         on_actionSelectExternalApplication_triggered();
     }
     //2nd check -> cancel if still fails
-    if( !QDir( m_externalApplicationName ).exists() )
+    if( !QFileInfo( m_externalApplicationName ).exists() )
     {
         return;
     }
@@ -11389,13 +11389,14 @@ void MainWindow::on_actionOpenWithExternalApplication_triggered( void )
     QFileInfo info( m_externalApplicationName );
     QString path = info.fileName();
     if( path.endsWith( ".app" ) ) path = path.left( path.size() - 4 );
-    QProcess::startDetached( "open", { "-a", path,
-        GET_RECEIPT( m_pProxyModel->mapToSource( m_pSelectionModel->currentIndex() ).row() )->fileName() } );
+    if( !QProcess::startDetached( "open", { "-a", path,
+        GET_RECEIPT( m_pProxyModel->mapToSource( m_pSelectionModel->currentIndex() ).row() )->fileName() } ) )
+        QMessageBox::warning( this, APPNAME, tr( "Could not start the external application." ) );
 #else    //Code for Windows & Linux
     //First check -> select app if fail
-    if( !QFileInfo( m_externalApplicationName ).exists() ) on_actionSelectExternalApplication_triggered();
+    if( !QFileInfo( m_externalApplicationName ).isFile() ) on_actionSelectExternalApplication_triggered();
     //2nd check -> cancel if still fails
-    if( !QFileInfo( m_externalApplicationName ).exists() ) return;
+    if( !QFileInfo( m_externalApplicationName ).isFile() ) return;
     //Now open
     if( !QProcess::startDetached( m_externalApplicationName,
                                   { QDir::toNativeSeparators( GET_RECEIPT( m_pProxyModel->mapToSource( m_pSelectionModel->currentIndex() ).row() )->fileName() ) } ) )

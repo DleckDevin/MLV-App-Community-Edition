@@ -11,6 +11,7 @@
 #include <regex>
 
 #include "maddy/blockparser.h"
+#include "maddy/htmlutils.h"
 
 // -----------------------------------------------------------------------------
 
@@ -109,7 +110,7 @@ protected:
   void
   parseBlock(std::string& line) override
   {
-    static std::vector<std::regex> hlRegex = {
+    static const std::vector<std::regex> hlRegex = {
       std::regex("^# (.*)")
       , std::regex("^(?:#){2} (.*)")
       , std::regex("^(?:#){3} (.*)")
@@ -117,18 +118,18 @@ protected:
       , std::regex("^(?:#){5} (.*)")
       , std::regex("^(?:#){6} (.*)")
     };
-    static std::vector<std::string> hlReplacement = {
-      "<h1>$1</h1>"
-      , "<h2>$1</h2>"
-      , "<h3>$1</h3>"
-      , "<h4>$1</h4>"
-      , "<h5>$1</h5>"
-      , "<h6>$1</h6>"
-    };
 
     for (uint8_t i = 0; i < 6; ++i)
     {
-      line = std::regex_replace(line, hlRegex[i], hlReplacement[i]);
+      std::smatch match;
+      if (std::regex_match(line, match, hlRegex[i]))
+      {
+        std::string title = EscapeHtmlText(match[1].str());
+        this->parseLine(title);
+        line = "<h" + std::to_string(i + 1) + ">" + title + "</h" +
+               std::to_string(i + 1) + ">";
+        return;
+      }
     }
   }
 }; // class HeadlineParser

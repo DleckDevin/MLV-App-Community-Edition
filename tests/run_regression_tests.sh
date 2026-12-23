@@ -26,11 +26,15 @@ include_flags=(-I"$root_dir/src" -I"$root_dir/src/mlv" -I"$root_dir/src/processi
 "$cc" "${cflags[@]}" "${ldflags[@]}" "$build_dir/frame_caching.o" "$build_dir/cache_lifecycle_test.o" -pthread -lm -o "$build_dir/cache_lifecycle_test"
 "$cc" "${cflags[@]}" "${include_flags[@]}" "$script_dir/qa_mcraw_parser_test.c" \
     "$root_dir/src/mlv/mcraw/mcraw.c" "$root_dir/src/mlv/mcraw/cJSON.c" -lm -o "$build_dir/mcraw_parser_test"
+"$cc" "${cflags[@]}" "${include_flags[@]}" -c "$root_dir/src/mlv/video_mlv.c" -o "$build_dir/video_mlv.o"
+"$cc" "${cflags[@]}" "${include_flags[@]}" -c "$script_dir/qa_video_mlv_boundary_test.c" -o "$build_dir/video_mlv_boundary_test.o"
+"$cc" "${cflags[@]}" "${ldflags[@]}" "$build_dir/video_mlv.o" "$build_dir/video_mlv_boundary_test.o" -pthread -lm -o "$build_dir/video_mlv_boundary_test"
 
 "$build_dir/atomic_output_test"
 "$build_dir/audio_boundaries_test"
 "$build_dir/cache_lifecycle_test"
 "$build_dir/mcraw_parser_test"
+"$build_dir/video_mlv_boundary_test"
 
 if command -v qmake6 >/dev/null 2>&1; then
     qt_build_dir="$build_dir/qt"

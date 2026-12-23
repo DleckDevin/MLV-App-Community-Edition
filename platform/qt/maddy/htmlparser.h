@@ -10,6 +10,7 @@
 #include <string>
 
 #include "maddy/blockparser.h"
+#include "maddy/htmlutils.h"
 
 // -----------------------------------------------------------------------------
 
@@ -55,7 +56,7 @@ public:
   static bool
   IsStartingLine(const std::string& line)
   {
-    return line[0] == '<';
+    return (!line.empty() && line[0] == '<') || line.compare(0, 4, "&lt;") == 0;
   }
 
   /**
@@ -93,27 +94,14 @@ protected:
       this->isStarted = true;
     }
 
-    if (!line.empty() && line[line.size() - 1] == '>')
-    {
-      this->isGreaterThanFound = true;
-      return;
-    }
-
-    if (line.empty() && this->isGreaterThanFound)
+    if (line.empty())
     {
       this->isFinished = true;
       return;
     }
 
-    if (!line.empty() && this->isGreaterThanFound)
-    {
-      this->isGreaterThanFound = false;
-    }
-
-    if (!line.empty())
-    {
-      line += " ";
-    }
+    line = EscapeHtmlText(line);
+    line += " ";
   }
 
 private:

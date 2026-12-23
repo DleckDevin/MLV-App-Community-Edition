@@ -10,6 +10,7 @@
 #include <regex>
 
 #include "maddy/lineparser.h"
+#include "maddy/htmlutils.h"
 
 // -----------------------------------------------------------------------------
 
@@ -42,9 +43,21 @@ public:
   Parse(std::string& line) override
   {
     static std::regex re("\\[([^\\]]*)\\]\\(([^\\]]*)\\)");
-    static std::string replacement = "<a href=\"$2\">$1</a>";
 
-    line = std::regex_replace(line, re, replacement);
+    line = ReplaceRegexMatches(
+      line,
+      re,
+      [](const std::smatch& match)
+      {
+        if (!IsSafeUrl(match[2].str()))
+        {
+          return EscapeHtmlText(match.str());
+        }
+
+        return "<a href=\"" + EscapeHtmlAttribute(match[2].str()) +
+               "\">" + EscapeHtmlText(match[1].str()) + "</a>";
+      }
+    );
   }
 }; // class LinkParser
 

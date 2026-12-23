@@ -9,8 +9,10 @@
 #include <memory>
 #include <functional>
 #include <string>
+#include <cstddef>
 
 #include "maddy/parserconfig.h"
+#include "maddy/htmlutils.h"
 
 // BlockParser
 #include "maddy/checklistparser.h"
@@ -84,9 +86,24 @@ public:
 
     for (std::string line; std::getline(markdown, line);)
     {
+      if (this->maxLineLength() != 0 && line.size() > this->maxLineLength())
+      {
+        if (currentBlockParser)
+        {
+          currentBlockParser->Finish();
+          result += currentBlockParser->GetResult().str();
+          currentBlockParser = nullptr;
+        }
+
+        result += "<p>" + EscapeHtmlText(line) + "</p>";
+        continue;
+      }
+
+      line = EscapeHtmlText(line);
+
       if (!currentBlockParser)
       {
-        currentBlockParser = getBlockParserForLine(line);
+        currentBlockParser = getBlockParserForLine(line, 0);
       }
 
       if (currentBlockParser)
@@ -104,13 +121,8 @@ public:
     // make sure, that all parsers are finished
     if (currentBlockParser)
     {
-      std::string emptyLine = "";
-      currentBlockParser->AddLine(emptyLine);
-      if (currentBlockParser->IsFinished())
-      {
-        result += currentBlockParser->GetResult().str();
-        currentBlockParser = nullptr;
-      }
+      currentBlockParser->Finish();
+      result += currentBlockParser->GetResult().str();
     }
 
     return result;
@@ -153,8 +165,13 @@ private:
   }
 
   std::shared_ptr<BlockParser>
-  getBlockParserForLine(const std::string& line) const
+  getBlockParserForLine(const std::string& line, std::size_t depth) const
   {
+    if (depth > this->maxNestingDepth())
+    {
+      return nullptr;
+    }
+
     std::shared_ptr<BlockParser> parser;
 
     if (maddy::CodeBlockParser::IsStartingLine(line))
@@ -167,7 +184,7 @@ private:
     else if (maddy::HeadlineParser::IsStartingLine(line))
     {
       parser = std::make_shared<maddy::HeadlineParser>(
-        nullptr,
+        [this](std::string& line){ this->runLineParser(line); },
         nullptr
       );
     }
@@ -182,7 +199,7 @@ private:
     {
       parser = std::make_shared<maddy::QuoteParser>(
         [this](std::string& line){ this->runLineParser(line); },
-        [this](const std::string& line){ return this->getBlockParserForLine(line); }
+        [this, depth](const std::string& line){ return this->getBlockParserForLine(line, depth + 1); }
       );
     }
     else if (maddy::TableParser::IsStartingLine(line))
@@ -194,15 +211,15 @@ private:
     }
     else if (maddy::ChecklistParser::IsStartingLine(line))
     {
-      parser = this->createChecklistParser();
+      parser = this->createChecklistParser(depth);
     }
     else if (maddy::OrderedListParser::IsStartingLine(line))
     {
-      parser = this->createOrderedListParser();
+      parser = this->createOrderedListParser(depth);
     }
     else if (maddy::UnorderedListParser::IsStartingLine(line))
     {
-      parser = this->createUnorderedListParser();
+      parser = this->createUnorderedListParser(depth);
     }
     else if (
       this->config &&
@@ -224,17 +241,17 @@ private:
   }
 
   std::shared_ptr<BlockParser>
-  createChecklistParser() const
+  createChecklistParser(std::size_t depth) const
   {
     return std::make_shared<maddy::ChecklistParser>(
       [this](std::string& line){ this->runLineParser(line); },
-      [this](const std::string& line)
+      [this, depth](const std::string& line)
       {
         std::shared_ptr<BlockParser> parser;
 
-        if (maddy::ChecklistParser::IsStartingLine(line))
+        if (depth < this->maxNestingDepth() && maddy::ChecklistParser::IsStartingLine(line))
         {
-          parser = this->createChecklistParser();
+          parser = this->createChecklistParser(depth + 1);
         }
 
         return parser;
@@ -243,21 +260,26 @@ private:
   }
 
   std::shared_ptr<BlockParser>
-  createOrderedListParser() const
+  createOrderedListParser(std::size_t depth) const
   {
     return std::make_shared<maddy::OrderedListParser>(
       [this](std::string& line){ this->runLineParser(line); },
-      [this](const std::string& line)
+      [this, depth](const std::string& line)
       {
         std::shared_ptr<BlockParser> parser;
 
+        if (depth >= this->maxNestingDepth())
+        {
+          return parser;
+        }
+
         if (maddy::OrderedListParser::IsStartingLine(line))
         {
-          parser = this->createOrderedListParser();
+          parser = this->createOrderedListParser(depth + 1);
         }
         else if (maddy::UnorderedListParser::IsStartingLine(line))
         {
-          parser = this->createUnorderedListParser();
+          parser = this->createUnorderedListParser(depth + 1);
         }
 
         return parser;
@@ -266,26 +288,43 @@ private:
   }
 
   std::shared_ptr<BlockParser>
-  createUnorderedListParser() const
+  createUnorderedListParser(std::size_t depth) const
   {
     return std::make_shared<maddy::UnorderedListParser>(
       [this](std::string& line){ this->runLineParser(line); },
-      [this](const std::string& line)
+      [this, depth](const std::string& line)
       {
         std::shared_ptr<BlockParser> parser;
 
+        if (depth >= this->maxNestingDepth())
+        {
+          return parser;
+        }
+
         if (maddy::OrderedListParser::IsStartingLine(line))
         {
-          parser = this->createOrderedListParser();
+          parser = this->createOrderedListParser(depth + 1);
         }
         else if (maddy::UnorderedListParser::IsStartingLine(line))
         {
-          parser = this->createUnorderedListParser();
+          parser = this->createUnorderedListParser(depth + 1);
         }
 
         return parser;
       }
     );
+  }
+
+  std::size_t
+  maxNestingDepth() const
+  {
+    return this->config ? this->config->maxNestingDepth : 64;
+  }
+
+  std::size_t
+  maxLineLength() const
+  {
+    return this->config ? this->config->maxLineLength : 1024 * 1024;
   }
 }; // class Parser
 

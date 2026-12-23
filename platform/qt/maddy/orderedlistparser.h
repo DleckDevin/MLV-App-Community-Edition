@@ -54,7 +54,7 @@ public:
   static bool
   IsStartingLine(const std::string& line)
   {
-    static std::regex re("^1\\. .*");
+    static std::regex re("^[1-9][0-9]*\\. .*");
     return std::regex_match(line, re);
   }
 

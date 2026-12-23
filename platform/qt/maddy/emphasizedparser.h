@@ -10,6 +10,7 @@
 #include <regex>
 
 #include "maddy/lineparser.h"
+#include "maddy/htmlutils.h"
 
 // -----------------------------------------------------------------------------
 
@@ -42,9 +43,15 @@ public:
   Parse(std::string& line) override
   {
     static std::regex re("(?!.*`.*|.*<code>.*)_(?!.*`.*|.*<\\/code>.*)([^_]*)_(?!.*`.*|.*<\\/code>.*)");
-    static std::string replacement = "<em>$1</em>";
 
-    line = std::regex_replace(line, re, replacement);
+    line = ReplaceRegexMatches(
+      line,
+      re,
+      [](const std::smatch& match)
+      {
+        return "<em>" + EscapeHtmlText(match[1].str()) + "</em>";
+      }
+    );
   }
 }; // class EmphasizedParser
 

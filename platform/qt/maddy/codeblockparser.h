@@ -11,6 +11,7 @@
 #include <regex>
 
 #include "maddy/blockparser.h"
+#include "maddy/htmlutils.h"
 
 // -----------------------------------------------------------------------------
 
@@ -90,6 +91,17 @@ public:
     return this->isFinished;
   }
 
+  void
+  Finish() override
+  {
+    if (this->isStarted)
+    {
+      this->result << "</code></pre>";
+      this->isStarted = false;
+      this->isFinished = true;
+    }
+  }
+
 protected:
   bool
   isInlineBlockAllowed() const override
@@ -124,6 +136,7 @@ protected:
       }
     }
 
+    line = EscapeHtmlText(line);
     line += "\n";
   }
 

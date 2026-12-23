@@ -20,6 +20,7 @@ The suite covers:
 - `atomic_output.h`: successful replacement, failed writes preserving the destination, directory rejection, and symlink rejection.
 - `audio_mlv.c`: invalid cut ranges, frame-to-sample alignment, end-of-clip clamping, WAV header sizes, and exported sample boundaries.
 - `frame_caching.c`: cache-state invalidation, teardown of allocated cache storage, and repeated disable calls.
+- `video_mlv.c`: synthetic valid, truncated, malformed-size, invalid-timebase, and invalid-frame-space MLV streams, plus frame-read and cleanup guards.
 - `mcraw.c`: short/random inputs, invalid headers, malformed metadata, truncated metadata, invalid audio packets, and header-byte mutations.
 - `SessionModel`: row lifecycle, active-row behavior, metadata export, and refusal to overwrite a symlink target.
 

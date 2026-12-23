@@ -21,6 +21,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <limits.h>
+#include <stdint.h>
 
 #ifdef __APPLE__
 #include <dispatch/dispatch.h>
@@ -32,9 +34,19 @@
  */
 
 int rgbToGray(uint16_t *rgb, uint16_t **gray, int buffer_size) {
+    if (!gray)
+        return 0;
+    *gray = NULL;
+    if (!rgb || buffer_size <= 0)
+        return 0;
+
     // Take size for gray image and allocate memory
     int gray_size = buffer_size / 3;
+    if (gray_size <= 0 || (size_t)gray_size > SIZE_MAX / sizeof(uint16_t))
+        return 0;
     *gray = malloc(sizeof(uint16_t) * gray_size);
+    if (!*gray)
+        return 0;
 
 #ifdef __APPLE__
     size_t nworkers = (gray_size < 8) ? (size_t)gray_size : 8;
@@ -68,22 +80,32 @@ int rgbToGray(uint16_t *rgb, uint16_t **gray, int buffer_size) {
  */
 
 void makeOpMem(uint16_t *buffer, int buffer_size, int width, int cindex, uint16_t *op_mem) {
-    int bottom = cindex-width < 0;
-    int top = cindex+width >= buffer_size;
-    int left = cindex % width == 0;
-    int right = (cindex+1) % width == 0;
+    if (!op_mem)
+        return;
+    memset(op_mem, 0, SOBEL_OP_SIZE * sizeof(*op_mem));
+    if (!buffer || buffer_size <= 0 || width <= 0 || cindex < 0 || cindex >= buffer_size ||
+        (size_t)width > (size_t)buffer_size || (size_t)buffer_size % (size_t)width != 0)
+        return;
 
-    op_mem[0] = !bottom && !left  ? buffer[cindex-width-1] : 0;
-    op_mem[1] = !bottom           ? buffer[cindex-width]   : 0;
-    op_mem[2] = !bottom && !right ? buffer[cindex-width+1] : 0;
+    size_t index = (size_t)cindex;
+    size_t row_width = (size_t)width;
+    size_t size = (size_t)buffer_size;
+    int bottom = index < row_width;
+    int top = index + row_width >= size;
+    int left = index % row_width == 0;
+    int right = index % row_width == row_width - 1;
 
-    op_mem[3] = !left             ? buffer[cindex-1]       : 0;
-    op_mem[4] = buffer[cindex];
-    op_mem[5] = !right            ? buffer[cindex+1]       : 0;
+    op_mem[0] = !bottom && !left  ? buffer[index-row_width-1] : 0;
+    op_mem[1] = !bottom           ? buffer[index-row_width]   : 0;
+    op_mem[2] = !bottom && !right ? buffer[index-row_width+1] : 0;
 
-    op_mem[6] = !top && !left     ? buffer[cindex+width-1] : 0;
-    op_mem[7] = !top              ? buffer[cindex+width]   : 0;
-    op_mem[8] = !top && !right    ? buffer[cindex+width+1] : 0;
+    op_mem[3] = !left             ? buffer[index-1]       : 0;
+    op_mem[4] = buffer[index];
+    op_mem[5] = !right            ? buffer[index+1]       : 0;
+
+    op_mem[6] = !top && !left     ? buffer[index+row_width-1] : 0;
+    op_mem[7] = !top              ? buffer[index+row_width]   : 0;
+    op_mem[8] = !top && !right    ? buffer[index+row_width+1] : 0;
 }
 
 /*
@@ -91,16 +113,19 @@ void makeOpMem(uint16_t *buffer, int buffer_size, int width, int cindex, uint16_
  */
 
 int convolution(uint16_t *X, int *Y, int c_size) {
-    int sum = 0;
+    if (!X || !Y || c_size <= 0)
+        return 0;
+
+    int64_t sum = 0;
 
     for(int i=0; i<c_size; i++) {
-        sum += (int)(X[i]) * (int)(Y[c_size-i-1]);
+        sum += (int64_t)X[i] * (int64_t)Y[c_size-i-1];
     }
 
     if( sum < 0 ) sum = 0;
     if( sum > 65535 ) sum = 65535;
 
-    return sum;
+    return (int)sum;
 }
 
 /*
@@ -108,8 +133,17 @@ int convolution(uint16_t *X, int *Y, int c_size) {
  */
 
 void itConv(uint16_t *buffer, int buffer_size, int width, int *op, uint16_t **res) {
+    if (!res)
+        return;
+    *res = NULL;
+    if (!buffer || !op || buffer_size <= 0 || width <= 0 ||
+        (size_t)buffer_size > SIZE_MAX / sizeof(uint16_t))
+        return;
+
     // Allocate memory for result
     *res = malloc(sizeof(uint16_t) * buffer_size);
+    if (!*res)
+        return;
 
     // Make convolution for every pixel with thread-private op_mem
 #ifdef __APPLE__
@@ -141,8 +175,17 @@ void itConv(uint16_t *buffer, int buffer_size, int width, int *op, uint16_t **re
  */
 
 void contour(uint16_t *sobel_h, uint16_t *sobel_v, int gray_size, uint16_t **contour_img) {
+    if (!contour_img)
+        return;
+    *contour_img = NULL;
+    if (!sobel_h || !sobel_v || gray_size <= 0 ||
+        (size_t)gray_size > SIZE_MAX / sizeof(uint16_t))
+        return;
+
     // Allocate memory for contour_img
     *contour_img = malloc(sizeof(uint16_t) * gray_size);
+    if (!*contour_img)
+        return;
 
     // Iterate through every pixel to calculate the contour image with exact double math
 #ifdef __APPLE__
@@ -179,16 +222,38 @@ static const int sobel_h_table[] = {-1, 0, 1, -2, 0, 2, -1, 0, 1};
 static const int sobel_v_table[] = {1, 2, 1, 0, 0, 0, -1, -2, -1};
 
 int sobelFilter(uint16_t *rgb, uint16_t **gray, uint16_t **sobel_h_res, uint16_t **sobel_v_res, uint16_t **contour_img, int width, int height) {
-    int rgb_size = width*height*3;
+    if (gray)
+        *gray = NULL;
+    if (sobel_h_res)
+        *sobel_h_res = NULL;
+    if (sobel_v_res)
+        *sobel_v_res = NULL;
+    if (contour_img)
+        *contour_img = NULL;
+    if (!rgb || width <= 0 || height <= 0)
+        return 0;
+
+    if ((size_t)width > SIZE_MAX / (size_t)height)
+        return 0;
+    size_t pixel_count = (size_t)width * (size_t)height;
+    if (pixel_count > SIZE_MAX / 3 || pixel_count * 3 > (size_t)INT_MAX)
+        return 0;
+    int rgb_size = (int)(pixel_count * 3);
     uint16_t *local_gray = NULL;
 
     // Get gray representation of the image
     int gray_size = rgbToGray(rgb, (gray ? gray : &local_gray), rgb_size);
     uint16_t *g_buf = gray ? *gray : local_gray;
+    if (gray_size <= 0 || !g_buf)
+        return 0;
 
     // If caller does not need intermediate sobel_h_res and sobel_v_res buffers, fuse directly into contour_img
     if (sobel_h_res == NULL && sobel_v_res == NULL && contour_img != NULL) {
         *contour_img = malloc(sizeof(uint16_t) * gray_size);
+        if (!*contour_img) {
+            if (!gray && local_gray) free(local_gray);
+            return 0;
+        }
 #ifdef __APPLE__
         size_t nworkers = (gray_size < 8) ? (size_t)gray_size : 8;
         if (nworkers < 1) nworkers = 1;
@@ -231,7 +296,24 @@ int sobelFilter(uint16_t *rgb, uint16_t **gray, uint16_t **sobel_h_res, uint16_t
         // Standard path for callers requesting intermediate buffers
         if (sobel_h_res) itConv(g_buf, gray_size, width, (int*)sobel_h_table, sobel_h_res);
         if (sobel_v_res) itConv(g_buf, gray_size, width, (int*)sobel_v_table, sobel_v_res);
-        if (contour_img && sobel_h_res && sobel_v_res) contour(*sobel_h_res, *sobel_v_res, gray_size, contour_img);
+        if ((sobel_h_res && !*sobel_h_res) || (sobel_v_res && !*sobel_v_res)) {
+            if (sobel_h_res) {
+                free(*sobel_h_res);
+                *sobel_h_res = NULL;
+            }
+            if (sobel_v_res) {
+                free(*sobel_v_res);
+                *sobel_v_res = NULL;
+            }
+        } else if (contour_img && sobel_h_res && sobel_v_res) {
+            contour(*sobel_h_res, *sobel_v_res, gray_size, contour_img);
+            if (!*contour_img) {
+                free(*sobel_h_res);
+                free(*sobel_v_res);
+                *sobel_h_res = NULL;
+                *sobel_v_res = NULL;
+            }
+        }
     }
 
     if (!gray && local_gray) free(local_gray);

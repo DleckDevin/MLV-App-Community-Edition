@@ -4,7 +4,7 @@ When reporting a problem, include the exact MLV App version, operating system, Q
 
 ## The application does not start
 
-- Confirm that the release archive was fully unpacked before launching it. Do not run an executable from inside a ZIP file.
+- For a Linux AppImage release, grant execute permission once with `chmod +x MLVAppCE-*-linux-x86_64.AppImage` and launch that file directly. The normal AppImage does not need to be unpacked.
 - On Linux, run the binary from a terminal so loader and Qt messages are visible: `./mlvapp` or `mlvapp` after `make install`.
 - On Windows, keep the Qt deployment DLLs, MinGW runtime, OpenSSL DLLs, `ffmpeg.exe`, and `raw2mlv.exe` in the packaged directory. A bare `MLVApp.exe` copied out of the release folder is incomplete.
 - On macOS, launch `MLV App.app` as a bundle. If macOS reports that the app cannot be opened, check the system security prompt and verify that the app was deployed with `macdeployqt`.

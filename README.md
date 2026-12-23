@@ -12,7 +12,7 @@ The application itself continues to use the compatible `MLV App` settings and fi
 
 ## Start here
 
-- **Using a release:** download a build from [CE Releases](https://github.com/DleckDevin/MLV-App-Community-Edition/releases), unpack it completely, and launch the application from the unpacked directory. Keep the bundled `ffmpeg` and `raw2mlv` files beside the application when the package includes them.
+- **Using a release:** download the single Linux AppImage and its adjacent `.sha256` file from [CE Releases](https://github.com/DleckDevin/MLV-App-Community-Edition/releases). Verify it if desired, mark the AppImage executable once, and launch it directly. No extraction or terminal reassembly is required.
 - **Building from source:** follow [Building MLV App](docs/BUILDING.md). The normal build is the Qt application in `platform/qt/`; the Cocoa application is legacy and not recommended.
 - **Using the application:** follow the workflow below, then see [Troubleshooting](docs/TROUBLESHOOTING.md) for common failures.
 - **Contributing:** read [Developer onboarding](docs/DEVELOPING.md) before changing code or preparing a pull request.
@@ -26,11 +26,11 @@ The executable name depends on the platform:
 
 | Platform | Qt build output | Typical packaged entry point |
 | --- | --- | --- |
-| Linux | `mlvapp` | AppImage or `mlvapp` in the unpacked directory |
+| Linux | `mlvapp` | The complete Qt6 AppImage, or `mlvapp` from a local build |
 | Windows | `MLVApp.exe` | `MLVApp.exe` |
 | macOS | `MLV App.app` | `MLV App.app` |
 
-Do not move the executable away from its package after unpacking. FFmpeg is required for most video exports, and `raw2mlv` is required for the optional RAW-image transcode workflow.
+For a Linux release download, run `chmod +x MLVAppCE-*-linux-x86_64.AppImage` once and launch the AppImage. Its Qt runtime, FFmpeg, and `raw2mlv` are bundled. FFmpeg is required for most video exports, and `raw2mlv` is required for the optional RAW-image transcode workflow.
 
 ### 2. Import footage
 

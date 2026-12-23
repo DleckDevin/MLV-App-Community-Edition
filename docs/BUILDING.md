@@ -6,7 +6,7 @@ The supported application is the Qt target in `platform/qt/MLVApp.pro`. It links
 
 | Target | Current repository baseline | Notes |
 | --- | --- | --- |
-| Linux | Qt 5 in CI; Qt 6 is supported by the source compatibility code | Local Qt 6 builds use `qmake6`. The CI packaging workflow still creates a Qt 5 AppImage. |
+| Linux | Qt 6 for CE tagged releases; Qt 5 remains in the legacy compatibility workflow | Local Qt 6 builds use `qmake6`. The tagged release workflow creates the Qt6 AppImage. |
 | Windows | Qt 5.15.2 with MinGW in CI | The workflow packages `MLVApp.exe`, FFmpeg, and `raw2mlv`. Qt 6 Windows packaging is not defined by the repository workflows. |
 | macOS Intel | Qt 5 via Homebrew in CI | The project file expects Homebrew LLVM/OpenSSL paths for the Intel configuration. |
 | macOS Apple Silicon | Qt 5 via Homebrew in CI | The project file expects `/opt/homebrew` LLVM paths for the arm64 configuration. Qt 6 may be easier to install, but it is not the current CI packaging baseline. |
@@ -49,9 +49,9 @@ mlvapp
 
 The install step extracts `ffmpeg` from `platform/qt/FFmpeg/ffmpegLinux.tar.xz` and `raw2mlv` from `platform/qt/raw2mlv/raw2mlvLinux.tar.xz`. If you use a different prefix or package the application yourself, keep the tool locations consistent with [Troubleshooting](TROUBLESHOOTING.md#ffmpeg-cannot-be-found).
 
-### Linux with Qt 5
+### Legacy Linux with Qt 5
 
-Qt 5 is the release and CI baseline. The current Linux workflow installs the following Qt 5 components on Ubuntu 22.04:
+The legacy Linux workflow still provides a Qt5 compatibility build on Ubuntu 22.04. It is separate from the Qt6 tagged release workflow and installs the following components:
 
 ```sh
 sudo apt-get update
@@ -112,8 +112,9 @@ The qmake post-link rules unpack the architecture-specific FFmpeg and `raw2mlv` 
 
 The repository has four GitHub Actions workflows:
 
-- `.github/workflows/Linux.yml` builds with Qt 5 and creates an AppImage with Linux multimedia plugins, FFmpeg, and `raw2mlv`.
+- `.github/workflows/release-linux.yml` builds the Qt6 tagged CE release, runs packaged smoke checks, and publishes one complete AppImage plus its `.sha256` checksum.
+- `.github/workflows/Linux.yml` is the legacy Qt5 compatibility build and creates an AppImage with Linux multimedia plugins, FFmpeg, and `raw2mlv`.
 - `.github/workflows/Windows.yml` builds with Qt 5.15.2 MinGW, deploys Qt, and packages the Windows tools.
 - `.github/workflows/macOS-Intel.yml` and `.github/workflows/macOS-Arm64.yml` build Qt 5 apps and create DMG files with `macdeployqt`.
 
-All current workflows run for pull requests to `master` and can be run manually. They are release-oriented build workflows rather than a unit-test suite.
+The legacy platform workflows run for pull requests to `master` and can be run manually. The Qt6 release workflow runs for `ce-v*` tags or an explicit manual dispatch. These workflows are release-oriented build workflows rather than a unit-test suite.

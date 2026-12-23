@@ -103,8 +103,12 @@ jobs:
           fi
           cp "${generated_appimages[0]}" \
             "$RUNNER_TEMP/MLVAppCE-${version}-linux-x86_64.AppImage"
-          sha256sum "$RUNNER_TEMP/MLVAppCE-${version}-linux-x86_64.AppImage" \
-            > "$RUNNER_TEMP/MLVAppCE-${version}-linux-x86_64.AppImage.sha256"
+          appimage="$RUNNER_TEMP/MLVAppCE-${version}-linux-x86_64.AppImage"
+          checksum="$appimage.sha256"
+          (
+            cd "$RUNNER_TEMP"
+            sha256sum "$(basename "$appimage")" > "$(basename "$checksum")"
+          )
 
       - name: Run packaged smoke checks
         shell: bash
@@ -117,8 +121,13 @@ jobs:
             exit 1
           fi
           appimage="${appimages[0]}"
+          checksum="$appimage.sha256"
           QT_QPA_PLATFORM=offscreen "$appimage" --list-scripts --json
           file "$appimage" | grep -q 'x86-64'
+          (
+            cd "$RUNNER_TEMP"
+            sha256sum -c "$(basename "$checksum")"
+          )
 
       - name: Upload manual build artifact
         if: ${{ !startsWith(github.ref, 'refs/tags/ce-v') }}

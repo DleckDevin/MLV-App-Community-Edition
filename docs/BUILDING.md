@@ -1,4 +1,4 @@
-# Building MLV App
+# Building Mlvapp fork testing 404 experimental snapshot
 
 The supported application is the Qt target in `platform/qt/MLVApp.pro`. It links the MLV and processing code directly from `src/` and uses Qt Core, GUI, Multimedia, Network, and Widgets. The project selects C++14 for Qt 5 and C++17 for Qt 6.
 
@@ -6,7 +6,7 @@ The supported application is the Qt target in `platform/qt/MLVApp.pro`. It links
 
 | Target | Current repository baseline | Notes |
 | --- | --- | --- |
-| Linux | Qt 6 for CE tagged releases; Qt 5 remains in the legacy compatibility workflow | Local Qt 6 builds use `qmake6`. The tagged release workflow creates the Qt6 AppImage. |
+| Linux | Qt 6 for experimental snapshot tags; Qt 5 remains in the legacy compatibility workflow | Local Qt 6 builds use `qmake6`. The tagged snapshot workflow creates the Qt6 AppImage. |
 | Windows | Qt 5.15.2 with MinGW in CI | The workflow packages `MLVApp.exe`, FFmpeg, and `raw2mlv`. Qt 6 Windows packaging is not defined by the repository workflows. |
 | macOS Intel | Qt 5 via Homebrew in CI | The project file expects Homebrew LLVM/OpenSSL paths for the Intel configuration. |
 | macOS Apple Silicon | Qt 5 via Homebrew in CI | The project file expects `/opt/homebrew` LLVM paths for the arm64 configuration. Qt 6 may be easier to install, but it is not the current CI packaging baseline. |
@@ -101,20 +101,20 @@ mkdir -p platform/build
 cd platform/build
 /opt/homebrew/opt/qt@5/bin/qmake -r ../qt/MLVApp.pro
 make -j8
-/opt/homebrew/opt/qt@5/bin/macdeployqt "MLV App.app" -dmg
+/opt/homebrew/opt/qt@5/bin/macdeployqt "Mlvapp fork testing 404.app" -dmg
 ```
 
 Use `/usr/local/opt/qt@5/bin/` on Intel Homebrew installations. The `.pro` file also selects LLVM and OpenSSL from `/opt/homebrew/opt/` for arm64 and `/usr/local/opt/` for x86_64. If your Homebrew prefix differs, configure a matching Qt Creator kit or adjust the local build configuration; do not assume the hard-coded paths will work unchanged.
 
-The qmake post-link rules unpack the architecture-specific FFmpeg and `raw2mlv` archives into `MLV App.app`. After building a distributable app, use `macdeployqt` and test the resulting `.app` or `.dmg` on a clean macOS account. The legacy Cocoa target is not a substitute for this Qt build.
+The qmake post-link rules unpack the architecture-specific FFmpeg and `raw2mlv` archives into the application bundle. Any resulting `.app` or `.dmg` is an experimental, unmaintained snapshot and must not be treated as a supported upgrade. The legacy Cocoa target is not a substitute for this Qt build.
 
 ## CI and packaging references
 
 The repository has four GitHub Actions workflows:
 
-- `.github/workflows/release-linux.yml` builds the Qt6 tagged CE release, runs packaged smoke checks, and publishes one complete AppImage plus its `.sha256` checksum.
+- `.github/workflows/release-linux.yml` builds the Qt6 experimental snapshot, runs packaged smoke checks, and publishes one complete AppImage plus its `.sha256` checksum.
 - `.github/workflows/Linux.yml` is the legacy Qt5 compatibility build and creates an AppImage with Linux multimedia plugins, FFmpeg, and `raw2mlv`.
 - `.github/workflows/Windows.yml` builds with Qt 5.15.2 MinGW, deploys Qt, and packages the Windows tools.
 - `.github/workflows/macOS-Intel.yml` and `.github/workflows/macOS-Arm64.yml` build Qt 5 apps and create DMG files with `macdeployqt`.
 
-The legacy platform workflows run for pull requests to `master` and can be run manually. The Qt6 release workflow runs for `ce-v*` tags or an explicit manual dispatch. These workflows are release-oriented build workflows rather than a unit-test suite.
+The legacy platform workflows run for pull requests to `master` and can be run manually. The Qt6 snapshot workflow runs for `exp-v*` tags or an explicit manual dispatch. These workflows create experimental artifacts rather than supported releases.

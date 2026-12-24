@@ -65,7 +65,7 @@ void printScriptingResult( bool success, const QString &command, const QString &
 int runScriptingCommand( const QStringList &arguments )
 {
     QCommandLineParser parser;
-    parser.setApplicationDescription( QStringLiteral( "MLV App scripting and automation commands" ) );
+    parser.setApplicationDescription( QStringLiteral( "Mlvapp fork testing 404 experimental scripting and automation commands" ) );
     parser.addHelpOption();
     parser.addOption( QCommandLineOption( QStringList() << QStringLiteral( "scripting-help" ),
                                           QStringLiteral( "Show scripting command help" ) ) );
@@ -221,7 +221,7 @@ int main(int argc, char *argv[])
 
     MyApplication a(argc, argv);
     a.setOrganizationName( "magiclantern.MLVApp" );
-    a.setApplicationName( "MLV App" );
+    a.setApplicationName( "Mlvapp fork testing 404" );
     a.setApplicationVersion( QStringLiteral( "%1.%2.%3" ).arg( VERSION_MAJOR ).arg( VERSION_MINOR ).arg( VERSION_PATCH ) );
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     a.setAttribute(Qt::AA_UseHighDpiPixmaps);

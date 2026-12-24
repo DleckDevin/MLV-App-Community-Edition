@@ -1,25 +1,25 @@
-# MLV App Community Edition
+# Mlvapp fork testing 404
 
-[![Linux release](https://img.shields.io/github/v/release/DleckDevin/Mlvapp-fork-testing-404?display_name=tag&sort=semver&label=latest%20Linux%20release)](https://github.com/DleckDevin/Mlvapp-fork-testing-404/releases)
+[![Experimental snapshot](https://img.shields.io/github/v/release/DleckDevin/Mlvapp-fork-testing-404?display_name=tag&sort=semver&label=experimental%20snapshot)](https://github.com/DleckDevin/Mlvapp-fork-testing-404/releases)
 [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 [![Based on MLV App](https://img.shields.io/badge/based%20on-MLV%20App-6f42c1)](https://github.com/ilia3101/MLV-App)
 
-[![Download latest Linux AppImage](https://img.shields.io/badge/Download-latest%20Linux%20AppImage-2ea44f?logo=linux&logoColor=white)](https://github.com/DleckDevin/Mlvapp-fork-testing-404/releases/latest)
+[![Download experimental Linux snapshot](https://img.shields.io/badge/Download-experimental%20Linux%20snapshot-2ea44f?logo=linux&logoColor=white)](https://github.com/DleckDevin/Mlvapp-fork-testing-404/releases/latest)
 
-**MLV App Community Edition (MLV App CE)** is an independent, community-maintained fork of [MLV App](https://github.com/ilia3101/MLV-App) for viewing, processing, and exporting Magic Lantern MLV and MCRAW footage. It keeps the familiar Qt workflow while improving build reliability, export throughput, diagnostics, scripting, and maintainability.
+**Mlvapp fork testing 404** is an experimental, unmaintained fork-testing snapshot of [MLV App](https://github.com/ilia3101/MLV-App) for inspecting local fixes against Magic Lantern MLV and MCRAW workflows. It is not a maintained project and does not represent an upgrade to MLV App.
 
-> **Important:** This is **not an official upstream MLV App release** and is not affiliated with Magic Lantern or the upstream maintainer. Use the CE release page and issue tracker for CE binaries and CE-specific problems. Upstream remains the authoritative project for the original application.
+> **EXPERIMENTAL / UNMAINTAINED:** This snapshot contains local fixes and experiments that may be incomplete, unreviewed, or non-maintainable. Do not trust it for production, irreplaceable footage, or ongoing project work. Do not treat it as an upgrade, supported release, or maintained replacement for upstream MLV App. It is not affiliated with Magic Lantern or the upstream maintainer.
 
 The application itself continues to use the compatible `MLV App` settings and file formats. Processing behavior around focus-pixel maps, dead/bad-pixel correction, stripes, Dual ISO, demosaic, and intentional exposure handling is preserved unless a release note explicitly says otherwise. See [release notes and policy](RELEASE.md) and [third-party notices](THIRD_PARTY_NOTICES.md) before redistributing a build.
 
 ## Start here
 
-- **Using a release:** download the single Linux AppImage and its adjacent `.sha256` file from [CE Releases](https://github.com/DleckDevin/Mlvapp-fork-testing-404/releases). Verify it if desired, mark the AppImage executable once, and launch it directly. No extraction or terminal reassembly is required.
+- **Inspecting an artifact:** download the experimental Linux AppImage and its adjacent `.sha256` file from [experimental artifacts](https://github.com/DleckDevin/Mlvapp-fork-testing-404/releases). Use disposable copies only. No extraction or terminal reassembly is required.
 - **Building from source:** follow [Building MLV App](docs/BUILDING.md). The normal build is the Qt application in `platform/qt/`; the Cocoa application is legacy and not recommended.
 - **Using the application:** follow the workflow below, then see [Troubleshooting](docs/TROUBLESHOOTING.md) for common failures.
 - **Contributing:** read [Developer onboarding](docs/DEVELOPING.md) before changing code or preparing a pull request.
-- **Maintaining a fork or release:** use [Release checklist](docs/RELEASING.md).
-- **Planning CE work:** use the [CE roadmap](docs/ROADMAP.md) for the overall plan and the [CE issue tracker](https://github.com/DleckDevin/Mlvapp-fork-testing-404/issues) for active work.
+- **Inspecting packaging:** read the [experimental snapshot checklist](docs/RELEASING.md).
+- **Tracking experimental work:** use the [roadmap](docs/ROADMAP.md) and [issue tracker](https://github.com/DleckDevin/Mlvapp-fork-testing-404/issues).
 
 ## Quick start
 
@@ -33,7 +33,7 @@ The executable name depends on the platform:
 | Windows | `MLVApp.exe` | `MLVApp.exe` |
 | macOS | `MLV App.app` | `MLV App.app` |
 
-For a Linux release download, run `chmod +x MLVAppCE-*-linux-x86_64.AppImage` once and launch the AppImage. Its Qt runtime, FFmpeg, and `raw2mlv` are bundled. FFmpeg is required for most video exports, and `raw2mlv` is required for the optional RAW-image transcode workflow.
+For an experimental Linux artifact, run `chmod +x Mlvapp-fork-testing-404-*-linux-x86_64.AppImage` once if you choose to inspect it. Its Qt runtime, FFmpeg, and `raw2mlv` are bundled. FFmpeg is required for most video exports, and `raw2mlv` is required for the optional RAW-image transcode workflow.
 
 ### 2. Import footage
 
@@ -86,18 +86,18 @@ mlvapp --run-script NAME [--script-dir DIRECTORY] [--context-dir DIRECTORY]
 - Use `File > Save Session Metadata` when a CSV summary is useful.
 - Use `Edit > Export Receipt` to save adjustments as a `.marxml` receipt and `Edit > Import Receipt` to load one later.
 
-## Releases and support
+## Experimental artifacts
 
-### MLV App CE
+### Mlvapp fork testing 404 v1.16.0 snapshot
 
-- **Downloads:** [CE Releases](https://github.com/DleckDevin/Mlvapp-fork-testing-404/releases) — each tagged Linux release publishes one complete Qt6 x86-64 AppImage plus its `.sha256` checksum. Download that single AppImage directly; no terminal reassembly is required.
-- **Issues:** use the [CE issue tracker](https://github.com/DleckDevin/Mlvapp-fork-testing-404/issues) for active work and the [CE roadmap](docs/ROADMAP.md) for the overall plan.
+- **Downloads:** [experimental artifacts](https://github.com/DleckDevin/Mlvapp-fork-testing-404/releases) — snapshots may contain a complete Qt6 x86-64 AppImage and checksum for disposable testing.
+- **Issues:** use the [experimental issue tracker](https://github.com/DleckDevin/Mlvapp-fork-testing-404/issues) for findings and the [roadmap](docs/ROADMAP.md) for planned experiments.
 - **Documentation:** [in-app user manual](platform/qt/help/help.htm), [build guide](docs/BUILDING.md), and [troubleshooting](docs/TROUBLESHOOTING.md).
-- **Automation policy:** tagged `ce-v*` builds publish releases; manual builds create short-retention artifacts; pull requests and ordinary pushes do not consume build minutes.
+- **Automation policy:** tagged `exp-v*` builds publish experimental snapshots; manual builds create short-retention artifacts; pull requests and ordinary pushes do not consume build minutes.
 
 ## Changelog
 
-### MLV App CE v1.16.0
+### Mlvapp fork testing 404 v1.16.0 experimental snapshot
 
 #### Reliability and validation
 
@@ -120,7 +120,7 @@ mlvapp --run-script NAME [--script-dir DIRECTORY] [--context-dir DIRECTORY]
 - Improved macOS bundle metadata and installer version handling.
 - Added a Qt6 Linux release workflow with packaged smoke checks.
 - Changed Linux releases to publish one complete x86-64 AppImage plus one SHA-256 checksum instead of split terminal attachment parts.
-- Added fork identity, build, troubleshooting, and release documentation for MLV App Community Edition.
+- Added fork identity, build, troubleshooting, and experimental snapshot documentation.
 
 ### Upstream MLV App
 
@@ -129,7 +129,7 @@ mlvapp --run-script NAME [--script-dir DIRECTORY] [--context-dir DIRECTORY]
 - [Upstream issue tracker](https://github.com/ilia3101/MLV-App/issues)
 - [Magic Lantern forum thread](https://www.magiclantern.fm/forum/index.php?topic=20025.0)
 
-Do not assume CE and upstream binaries are interchangeable. The CE updater checks the CE release feed, while focus-pixel-map data remains sourced from the upstream repository for compatibility and provenance.
+Do not assume this snapshot and upstream binaries are interchangeable. The experimental updater checks the fork-testing snapshot feed, while focus-pixel-map data remains sourced from the upstream repository for compatibility and provenance.
 
 ## Project capabilities
 

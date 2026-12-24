@@ -10,7 +10,7 @@ Steps to pack the image:
 
 `BuildInstaller.sh` resolves its own resources, validates `Info.plist`, the main executable,
 `MLVAPP.icns` (or the legacy `MLV App.icns`), and the bundled `ffmpeg` and `raw2mlv`
-helpers, then writes `MLVAppCE.<version>.OSX.dmg` in the current directory when no architecture is selected. With `MLVAPP_ARCH`, it writes the architecture-qualified `MLVAppCE-<version>-macos-<arch>.dmg`. Set
+helpers, then writes `Mlvapp-fork-testing-404.<version>.OSX.dmg` in the current directory when no architecture is selected. With `MLVAPP_ARCH`, it writes the architecture-qualified `Mlvapp-fork-testing-404-<version>-macos-<arch>.dmg`. Set
 `MLVAPP_ARCH=x86_64` for an Intel bundle. The architecture check requires macOS `lipo`.
 Set `MLVAPP_REQUIRE_HELPERS=0` only for the legacy Cocoa bundle, which does not include
 those Qt helper binaries.

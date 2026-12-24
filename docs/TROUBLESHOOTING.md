@@ -1,13 +1,13 @@
 # Troubleshooting
 
-When reporting a problem, include the exact MLV App version, operating system, Qt major version, CPU architecture, whether the build came from a release or source, the selected export path, and the first relevant error message. Never attach footage unless you have permission to share it.
+When reporting a problem, include the exact Mlvapp fork testing 404 snapshot version, operating system, Qt major version, CPU architecture, whether the build came from an artifact or source, the selected export path, and the first relevant error message. Never attach footage unless you have permission to share it. This snapshot is experimental and unmaintained.
 
 ## The application does not start
 
-- For a Linux AppImage release, grant execute permission once with `chmod +x MLVAppCE-*-linux-x86_64.AppImage` and launch that file directly. The normal AppImage does not need to be unpacked.
+- For an experimental Linux AppImage, use a disposable copy, grant execute permission once with `chmod +x Mlvapp-fork-testing-404-*-linux-x86_64.AppImage`, and launch that file directly. The artifact is not a supported upgrade.
 - On Linux, run the binary from a terminal so loader and Qt messages are visible: `./mlvapp` or `mlvapp` after `make install`.
 - On Windows, keep the Qt deployment DLLs, MinGW runtime, OpenSSL DLLs, `ffmpeg.exe`, and `raw2mlv.exe` in the packaged directory. A bare `MLVApp.exe` copied out of the release folder is incomplete.
-- On macOS, launch `MLV App.app` as a bundle. If macOS reports that the app cannot be opened, check the system security prompt and verify that the app was deployed with `macdeployqt`.
+- On macOS, launch the application bundle as a disposable experimental snapshot. If macOS reports that the app cannot be opened, check the system security prompt and verify that the app was deployed with `macdeployqt`.
 - If the failure is a missing shared library, rebuild or package with the same Qt kit used to build the executable. Do not mix Qt 5 and Qt 6 runtime libraries.
 
 For Qt plugin diagnostics, use:
@@ -23,7 +23,7 @@ Most video and audio exports call an external FFmpeg executable.
 - **Linux source build:** non-AppImage builds look for `ffmpeg` on `PATH`. Run `make install` from the build directory, then `export PATH="$HOME/bin:$PATH"`, or install a compatible `ffmpeg` yourself.
 - **Linux AppImage:** the CI package places FFmpeg under the AppImage's `usr/bin` directory. If you extracted the AppImage to install focus-pixel maps or inspect its contents, keep `ffmpeg` in the extracted `usr/bin` directory.
 - **Windows:** keep `ffmpeg.exe` beside `MLVApp.exe`.
-- **macOS:** the qmake post-link step places `ffmpeg` inside `MLV App.app/Contents/MacOS/`. Re-run the post-link build or restore the file if it was removed.
+- **macOS:** the qmake post-link step places `ffmpeg` inside the application bundle. Re-run the post-link build or restore the file if it was removed.
 
 Check the tool independently:
 
@@ -38,7 +38,7 @@ If the application still reports that it cannot find FFmpeg, check that the exec
 `File > Transcode and Import` is hidden unless the application detects `raw2mlv`.
 
 - On Windows, put `raw2mlv.exe` beside `MLVApp.exe`.
-- On macOS, put `raw2mlv` inside `MLV App.app/Contents/MacOS/`.
+- On macOS, put `raw2mlv` inside the application bundle's `Contents/MacOS/` directory.
 - On Linux, use the installed layout from `make install`, which puts `mlvapp` and `raw2mlv` in `$HOME/bin`. A source build launched from another directory may not show the action even if a separate `raw2mlv` is on `PATH`.
 
 The repository's `raw2mlv` archives are under `platform/qt/raw2mlv/`. Use the archive matching the platform and architecture; do not rename a Windows binary to make it executable on Unix.

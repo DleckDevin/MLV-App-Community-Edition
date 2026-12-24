@@ -156,7 +156,7 @@ bool SingleFrameExportDialog::exportViaQt()
                || fileName.endsWith( ".jpg", Qt::CaseInsensitive ) ) ) return false;
     if( !canWriteSingleFrame( m_pMlvObject, fileName ) )
     {
-        QMessageBox::critical( this, tr( "MLV App - Export file error" ),
+        QMessageBox::critical( this, tr( "Mlvapp fork testing 404 - Export file error" ),
                                tr( "Cannot safely replace: %1" ).arg( fileName ) );
         return false;
     }
@@ -180,7 +180,7 @@ bool SingleFrameExportDialog::exportViaQt()
     mlv_get_last_error_copy( error, sizeof(error) );
     if( error[0] )
     {
-        QMessageBox::critical( this, tr( "MLV App - Export file error" ), QString::fromUtf8( error ) );
+        QMessageBox::critical( this, tr( "Mlvapp fork testing 404 - Export file error" ), QString::fromUtf8( error ) );
         return false;
     }
 
@@ -200,7 +200,7 @@ bool SingleFrameExportDialog::exportViaQt()
     if( QFileInfo( fileName ).isSymLink() || !output.open( QIODevice::WriteOnly ) ||
         !image.save( &output, ui->comboBoxCodec->currentIndex() == 2 ? "png" : "jpg" ) || !output.commit() )
     {
-        QMessageBox::critical( this, tr( "MLV App - Export file error" ), tr( "Could not save: %1" ).arg( fileName ) );
+        QMessageBox::critical( this, tr( "Mlvapp fork testing 404 - Export file error" ), tr( "Could not save: %1" ).arg( fileName ) );
         return false;
     }
     return true;
@@ -211,7 +211,7 @@ bool SingleFrameExportDialog::exportDng()
 {
     if( isMlvJpeg2000( m_pMlvObject ) )
     {
-        QMessageBox::critical( this, tr( "MLV App - Export file error" ), tr( "CinemaDNG export is not supported for JPEG2000 clips." ) );
+        QMessageBox::critical( this, tr( "Mlvapp fork testing 404 - Export file error" ), tr( "CinemaDNG export is not supported for JPEG2000 clips." ) );
         return false;
     }
 
@@ -230,7 +230,7 @@ bool SingleFrameExportDialog::exportDng()
             || !fileName.endsWith( ".dng", Qt::CaseInsensitive ) ) return false;
     if( !canWriteSingleFrame( m_pMlvObject, fileName ) )
     {
-        QMessageBox::critical( this, tr( "MLV App - Export file error" ),
+        QMessageBox::critical( this, tr( "Mlvapp fork testing 404 - Export file error" ),
                                tr( "Cannot safely replace: %1" ).arg( fileName ) );
         return false;
     }
@@ -305,7 +305,7 @@ bool SingleFrameExportDialog::exportDng()
     if( saveDngFrame( m_pMlvObject, cinemaDng, m_frameNr, fileName.toLatin1().data(), properties_fn.toLatin1().data() ) )
 #endif
     {
-        QMessageBox::critical( this, tr( "MLV App - Export file error" ), tr( "Could not save: %1\n" ).arg( fileName ), QMessageBox::Cancel, QMessageBox::Cancel );
+        QMessageBox::critical( this, tr( "Mlvapp fork testing 404 - Export file error" ), tr( "Could not save: %1\n" ).arg( fileName ), QMessageBox::Cancel, QMessageBox::Cancel );
         freeDngObject( cinemaDng );
         return false;
     }

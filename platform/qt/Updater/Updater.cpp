@@ -46,7 +46,7 @@ bool Updater::isUpdateAvailable( void )
 
     QNetworkAccessManager manager;
     QNetworkRequest request( m_url );
-    request.setHeader( QNetworkRequest::UserAgentHeader, QString( "MLVApp/%1" ).arg( m_version ) );
+    request.setHeader( QNetworkRequest::UserAgentHeader, QString( "Mlvapp-fork-testing-404-experimental/%1" ).arg( m_version ) );
 #if QT_VERSION >= QT_VERSION_CHECK(5, 9, 0)
     request.setAttribute( QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy );
 #endif

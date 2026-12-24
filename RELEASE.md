@@ -1,12 +1,12 @@
-# MLV App Community Edition release guide
+# Mlvapp fork testing 404 experimental snapshot guide
 
-This repository publishes an independent fork of [MLV App](https://github.com/ilia3101/MLV-App). Every binary and release note must identify it as **MLV App Community Edition (MLV App CE)** and link back to the upstream project. Do not present CE builds as official upstream releases.
+This repository publishes an **experimental, unmaintained fork-testing snapshot** of [MLV App](https://github.com/ilia3101/MLV-App). It contains local fixes and experiments that may be incomplete, unreviewed, or non-maintainable. It is not an upgrade, supported release, or maintained project. Do not use it for production or present its binaries as official upstream releases.
 
 ## Product identity
 
-- **Working name:** MLV App Community Edition, shortened to **MLV App CE**.
+- **Working name:** Mlvapp fork testing 404.
 - **Compatibility:** Keep the `MLV App` settings namespace, receipt format, and file associations during the compatibility phase. A later branding release can update the visible name, bundle identifiers, and update endpoint together.
-- **Update ownership:** The updater points at `DleckDevin/MLV-App-Community-Edition` releases. Focus-pixel-map downloads remain upstream by design and must not be described as CE releases.
+- **Update ownership:** The updater points at `DleckDevin/Mlvapp-fork-testing-404` experimental snapshot releases. Focus-pixel-map downloads remain upstream by design.
 
 ## Versioning
 
@@ -16,15 +16,15 @@ Use semantic versions in the form `MAJOR.MINOR.PATCH`:
 - Increment `MINOR` for backwards-compatible features and UI changes.
 - Increment `PATCH` for fixes, packaging updates, and security hardening.
 - Keep `VERSION_BUILD` for CI/build provenance only; do not use it as the public release identity.
-- Tag stable releases as `ce-vMAJOR.MINOR.PATCH`; tag preview releases as `ce-vMAJOR.MINOR.PATCH-beta.N` or `ce-vMAJOR.MINOR.PATCH-rc.N`.
+- Tag experimental snapshots as `exp-vMAJOR.MINOR.PATCH`; tag preview snapshots as `exp-vMAJOR.MINOR.PATCH-beta.N` or `exp-vMAJOR.MINOR.PATCH-rc.N`.
 
 The qmake version remains the source of truth in `platform/qt/MLVApp.pro`. Every release tag, desktop artifact, macOS bundle, and About dialog must resolve to the same public version.
 
 ## Release channels
 
-1. **Stable:** signed, tested installers; the in-app updater checks this channel only.
-2. **Beta:** opt-in preview builds; publish manually and label the channel in the filename and release notes.
-3. **Nightly:** CI artifacts for contributors; no automatic in-app update and no compatibility promise.
+1. **Experimental snapshot:** disposable artifacts for inspection; no support or maintenance promise.
+2. **Preview snapshot:** opt-in testing artifacts; publish manually with the experimental warning.
+3. **Nightly:** CI artifacts for contributors; no automatic update and no compatibility promise.
 
 The updater should ignore draft and prerelease GitHub releases for the Stable channel. A future channel selector can opt into Beta without changing the stable feed.
 
@@ -32,7 +32,7 @@ The updater should ignore draft and prerelease GitHub releases for the Stable ch
 
 The conservative GitHub Actions policy is intentional:
 
-- `.github/workflows/release-linux.yml` runs only for `ce-v*` tags or an explicit `workflow_dispatch` request.
+- `.github/workflows/release-linux.yml` runs only for `exp-v*` tags or an explicit `workflow_dispatch` request.
 - Tagged Linux Qt6 builds publish an AppImage and SHA-256 checksum to a GitHub Release.
 - Manual Linux builds upload a short-retention artifact for testing and do not create a release.
 - Pull requests and ordinary pushes do not start release builds.
@@ -48,15 +48,15 @@ The existing CI targets remain the baseline for future platform work:
 - Windows: a zipped `MLVApp` directory produced after `windeployqt`, including required runtime DLLs and helper binaries.
 - macOS Intel and Apple silicon: separately built, deployed `.app` bundles and DMGs; sign and notarize outside the unsigned development workflow.
 
-Recommended artifact names are `MLVAppCE-<version>-linux-x86_64.AppImage`, `MLVAppCE-<version>-windows-x86_64.zip`, `MLVAppCE-<version>-macos-x86_64.dmg`, and `MLVAppCE-<version>-macos-arm64.dmg`. The macOS helper script accepts `MLVAPP_VERSION` so the DMG name and volume label do not drift from qmake.
+Recommended artifact names are `Mlvapp-fork-testing-404-<version>-linux-x86_64.AppImage`, `Mlvapp-fork-testing-404-<version>-windows-x86_64.zip`, `Mlvapp-fork-testing-404-<version>-macos-x86_64.dmg`, and `Mlvapp-fork-testing-404-<version>-macos-arm64.dmg`. The macOS helper script accepts `MLVAPP_VERSION` so the DMG name and volume label do not drift from qmake.
 
 Before publishing a tagged Linux release:
 
 1. Build locally from the intended source tree and run the focused regression and Qt tests.
 2. Confirm the About dialog, desktop metadata, and artifact filename agree on the version.
 3. Run a smoke test with synthetic or disposable test inputs; do not use irreplaceable footage.
-4. Verify that update checks use the CE release endpoint and show a useful failure message while offline.
-5. Push a `ce-vMAJOR.MINOR.PATCH` tag and let the Linux release workflow attach the AppImage and checksum.
+4. Verify that update checks use the experimental snapshot endpoint and show a useful failure message while offline.
+5. Push an `exp-vMAJOR.MINOR.PATCH` tag and let the Linux snapshot workflow attach the AppImage and checksum.
 6. Add release notes covering the upstream baseline, fork commit, known limitations, and tested export paths.
 
 ## GPL and attribution requirements

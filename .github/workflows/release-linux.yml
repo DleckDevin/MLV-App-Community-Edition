@@ -1,9 +1,9 @@
-name: MLV App CE Linux Release
+name: Mlvapp fork testing 404 Experimental Linux Snapshot
 
 on:
   push:
     tags:
-      - 'ce-v*'
+      - 'exp-v*'
   workflow_dispatch:
 
 permissions:
@@ -96,14 +96,14 @@ jobs:
             printf '%s\n' "${generated_appimages[@]}" >&2
             exit 1
           fi
-          if [[ "$GITHUB_REF" == refs/tags/ce-v* ]]; then
+          if [[ "$GITHUB_REF" == refs/tags/exp-v* ]]; then
             version="$GITHUB_REF_NAME"
           else
             version="manual-${GITHUB_SHA:0:12}"
           fi
           cp "${generated_appimages[0]}" \
-            "$RUNNER_TEMP/MLVAppCE-${version}-linux-x86_64.AppImage"
-          appimage="$RUNNER_TEMP/MLVAppCE-${version}-linux-x86_64.AppImage"
+            "$RUNNER_TEMP/Mlvapp-fork-testing-404-${version}-linux-x86_64.AppImage"
+          appimage="$RUNNER_TEMP/Mlvapp-fork-testing-404-${version}-linux-x86_64.AppImage"
           checksum="$appimage.sha256"
           (
             cd "$RUNNER_TEMP"
@@ -114,7 +114,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t appimages < <(find "$RUNNER_TEMP" -maxdepth 1 -type f -name 'MLVAppCE-*-linux-x86_64.AppImage' -print)
+          mapfile -t appimages < <(find "$RUNNER_TEMP" -maxdepth 1 -type f -name 'Mlvapp-fork-testing-404-*-linux-x86_64.AppImage' -print)
           if (( ${#appimages[@]} != 1 )); then
             printf 'Expected exactly one packaged AppImage, found %s:\n' "${#appimages[@]}" >&2
             printf '%s\n' "${appimages[@]}" >&2
@@ -130,23 +130,23 @@ jobs:
           )
 
       - name: Upload manual build artifact
-        if: ${{ !startsWith(github.ref, 'refs/tags/ce-v') }}
+        if: ${{ !startsWith(github.ref, 'refs/tags/exp-v') }}
         uses: actions/upload-artifact@v4
         with:
-          name: mlvapp-ce-linux-x86_64-manual
+          name: mlvapp-fork-testing-404-linux-x86_64-experimental
           path: |
-            ${{ runner.temp }}/MLVAppCE-*-linux-x86_64.AppImage
-            ${{ runner.temp }}/MLVAppCE-*-linux-x86_64.AppImage.sha256
+            ${{ runner.temp }}/Mlvapp-fork-testing-404-*-linux-x86_64.AppImage
+            ${{ runner.temp }}/Mlvapp-fork-testing-404-*-linux-x86_64.AppImage.sha256
           retention-days: 3
 
       - name: Publish tagged release
-        if: ${{ startsWith(github.ref, 'refs/tags/ce-v') }}
+        if: ${{ startsWith(github.ref, 'refs/tags/exp-v') }}
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t appimages < <(find "$RUNNER_TEMP" -maxdepth 1 -type f -name 'MLVAppCE-*-linux-x86_64.AppImage' -print)
+          mapfile -t appimages < <(find "$RUNNER_TEMP" -maxdepth 1 -type f -name 'Mlvapp-fork-testing-404-*-linux-x86_64.AppImage' -print)
           if (( ${#appimages[@]} != 1 )); then
             printf 'Expected exactly one release AppImage, found %s:\n' "${#appimages[@]}" >&2
             printf '%s\n' "${appimages[@]}" >&2
@@ -160,6 +160,6 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" "$appimage" "$checksum" \
               --repo "$GITHUB_REPOSITORY" \
-              --title "MLV App CE $GITHUB_REF_NAME" \
+              --title "Mlvapp fork testing 404 experimental snapshot $GITHUB_REF_NAME" \
               --generate-notes
           fi

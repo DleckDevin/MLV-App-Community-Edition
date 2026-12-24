@@ -1,5 +1,5 @@
 <p>Welcome to the MLV-App wiki!</p>
-<p>Here we will try to write down a kind of user manual and how we realized the key features of MLV App.</p>
+<p>This experimental manual describes the local fork-testing snapshot named Mlvapp fork testing 404. It is unmaintained and does not describe a supported upgrade.</p>
 <h1 id="1-definitions">1. Definitions</h1>
 <h2 id="session">Session</h2>
 <p>A session consists of a set of MLV clips. For each clip one receipt is saved.</p>
@@ -162,9 +162,9 @@ Cameras like EOS 100D, 700D,... have wrong colored focus dots in the image. Thes
 <h3 id="profile-preset">Profile Preset</h3>
 <p>Quick setup for the following parameters.</p>
 <h3 id="tonemap-function">Tonemap Function</h3>
-<p>After the initial three stages of processing: white balance, gamut conversion and exposure, the data is still linear and unclipped, at this point MLV App applies the selected &quot;tonemapping function&quot;. This could be any function you want, it could be an actual tonemapping function like Reinhard, which rolls off the highlights smoothly but still keeps a &quot;linear&quot; intention, it could be a transfer/gamma function such as those defined by Rec709 or sRGB, or it could even be a LOG transfer function. The tonemapping functions are offered as presets, but you could add anything you want in the source code of MLV App.</p>
+<p>After the initial three stages of processing: white balance, gamut conversion and exposure, the data is still linear and unclipped, at this point Mlvapp fork testing 404 applies the selected &quot;tonemapping function&quot;. This could be any function you want, it could be an actual tonemapping function like Reinhard, which rolls off the highlights smoothly but still keeps a &quot;linear&quot; intention, it could be a transfer/gamma function such as those defined by Rec709 or sRGB, or it could even be a LOG transfer function. The tonemapping functions are offered as presets, but you could add anything you want in the source code of the snapshot.</p>
 <h3 id="processing-gamut">Processing Gamut</h3>
-<p>Defines, which colour gamut MLV App will convert camera data to. It is simply choosing an RGB colour space except without a transfer function (sometimes called gamma). Only the primaries. This parameter is disabled, if camera matrix is set to &quot;Don&#39;t Use Camera Matrix&quot;.</p>
+<p>Defines which colour gamut Mlvapp fork testing 404 will convert camera data to. It is simply choosing an RGB colour space except without a transfer function (sometimes called gamma). Only the primaries. This parameter is disabled, if camera matrix is set to &quot;Don&#39;t Use Camera Matrix&quot;.</p>
 <h3 id="gamma">Gamma</h3>
 <p>A numerical value defining gamma as a power. Applied to the image after the tonemapping function. If the tonemapping function already did &quot;gamma&quot;, for example the rec709 function, gamma should be 1.0 if you want to stick to rec709 standard strictly. However I would not recommend anyone tries to follow the rec709 standard exactly, it clips really ugly. Much better to select Reinhard as tonemapping function, for smooth highlight rolloff, then approximate the rec709 transfer function on top of that, with a gamma value of 2.0.</p>
 <h3 id="allow-creative-adjustment">Allow Creative Adjustment</h3>
@@ -172,7 +172,7 @@ Cameras like EOS 100D, 700D,... have wrong colored focus dots in the image. Thes
 <h3 id="camera-matrix">Camera Matrix</h3>
 <ul>
 <li>Don&#39;t Use Camera Matrix: camera&#39;s native RGB channels are interpreted as rec709 primaries, and white balance is done in those colour channels - it is not recommended for accuracy, also different cameras will not match.</li>
-<li>Use Camera Matrix: camera colours are converted to MLV App&#39;s processing gamut accurately using camera specific matrix, and white balance is done in LMS colour space (where the R, G and B channels imitate eye colour cells), which should preserve colour constancy better.</li>
+<li>Use Camera Matrix: camera colours are converted to the snapshot&#39;s processing gamut accurately using camera specific matrix, and white balance is done in LMS colour space (where the R, G and B channels imitate eye colour cells), which should preserve colour constancy better.</li>
 <li>Uncolorscience Fix: Same as use camera matrix, except the white balance is not done in LMS gamut, instead it is one that @Danne came up with by tweaking matrix values, it helps reduce blue clipping at lower colour temperatures (2000-3000K), but should not be used if there aren&#39;t any clipping problems, as it can and will affect colour quality or accuracy. This mode will be removed when BetterProcessing branch is complete (it should fix the clipping issues). </li>
 </ul>
 <h3 id="cyan-highlight-fix">Cyan Highlight Fix</h3>
@@ -222,7 +222,7 @@ Cameras like EOS 100D, 700D,... have wrong colored focus dots in the image. Thes
 <p>When using anamorph lenses, the stretch factor can be adjusted here.</p>
 <h3 id="height-stretch">Height Stretch</h3>
 <p>Wrong height ratio can be corrected here, when using pixel binning and skipping.
-<em>Note: if metadata exists, MLV App adjusts this parameter automatically.</em></p>
+<em>Note: if metadata exists, Mlvapp fork testing 404 adjusts this parameter automatically.</em></p>
 <h3 id="final-resolution">Final resolution</h3>
 <p>A grey label shows the resulting final resolution of your clip.</p>
 <h3 id="upside-down">Upside Down</h3>

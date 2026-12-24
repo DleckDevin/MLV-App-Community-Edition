@@ -49,7 +49,7 @@ void CUpdaterDialog::checkUpdate( void )
         if( !_silent && !_updater.checkSucceeded() )
             QMessageBox::warning( this, tr( "Update check failed" ), tr( "Could not verify the release list. Please try again later." ) );
         else if( !_silent )
-            QMessageBox::information(this, tr("No update available"), tr("You already have the latest version of MLV App."));
+            QMessageBox::information(this, tr("No snapshot available"), tr("No newer experimental snapshot is available."));
         return;
     }
 

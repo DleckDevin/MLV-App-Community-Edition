@@ -1,6 +1,6 @@
-# MLV App Community Edition Roadmap
+# Mlvapp fork testing 404 Experimental Roadmap
 
-This file is the CE roadmap overview. The canonical work items are tracked in the [CE GitHub issue tracker](https://github.com/DleckDevin/Mlvapp-fork-testing-404/issues). Each item is sized for one focused implementation and review cycle.
+This file is the roadmap overview for an experimental, unmaintained fork-testing snapshot. The canonical work items are tracked in the [experimental GitHub issue tracker](https://github.com/DleckDevin/Mlvapp-fork-testing-404/issues). These items describe experiments and possible fixes, not a supported upgrade or a maintenance commitment. Each item is sized for one focused implementation and review cycle.
 
 ## Status
 
@@ -10,15 +10,15 @@ This file is the CE roadmap overview. The canonical work items are tracked in th
 
 ## Completed baseline
 
-- `CE-BASE-01` Qt6 Linux build, packaged AppImage, checksum, release notes, and README download workflow.
-- `CE-BASE-02` Export, session, cache, audio, metadata, parser, and resource-lifecycle hardening.
-- `CE-BASE-03` MLV container bounds, malformed-input checks, sanitizer coverage, and regression runners.
-- `CE-BASE-04` Dark theme, export-preset interaction, updater and focus-map dialog polish, accessibility labels, tooltips, and progress feedback.
-- `CE-BASE-05` External-tool discovery and diagnostics for bundled tools, raw2mlv, AVFoundation audio, and detached application launches.
+- `SNAPSHOT-BASE-01` Qt6 Linux build, packaged AppImage, checksum, release notes, and README artifact workflow.
+- `SNAPSHOT-BASE-02` Export, session, cache, audio, metadata, parser, and resource-lifecycle fixes.
+- `SNAPSHOT-BASE-03` MLV container bounds, malformed-input checks, sanitizer coverage, and regression runners.
+- `SNAPSHOT-BASE-04` Dark theme, export-preset interaction, updater and focus-map dialog changes, accessibility labels, tooltips, and progress feedback.
+- `SNAPSHOT-BASE-05` External-tool discovery and diagnostics for bundled tools, raw2mlv, AVFoundation audio, and detached application launches.
 
 ## Planned work
 
-### CE-001 Real-camera regression corpus
+### EXPERIMENTAL-001 Real-camera regression corpus
 
 Status: `Planned`
 
@@ -28,7 +28,7 @@ Acceptance: Every sample has provenance, a checksum, camera metadata, expected o
 
 Dependencies: Confirm the shared-machine paths and safe-copy status of the FSCade footage.
 
-### CE-002 Workspace shell and media browser
+### EXPERIMENTAL-002 Workspace shell and media browser
 
 Status: `Planned`
 
@@ -36,7 +36,7 @@ Scope: Add a resizable Qt workspace with a session/media browser, clip grouping,
 
 Acceptance: Users can browse, select, reorder, and remove clips without losing session state. Existing processing controls and file formats remain compatible. New controls support keyboard navigation and accessible labels.
 
-### CE-003 Timeline navigation and markers
+### EXPERIMENTAL-003 Timeline navigation and markers
 
 Status: `Planned`
 
@@ -46,7 +46,7 @@ Acceptance: Timeline position, frame number, and timecode stay synchronized. In/
 
 Boundary: Multi-track editing, transitions, effects automation, and audio mixing remain separate work.
 
-### CE-004 Edit history and shortcut customization
+### EXPERIMENTAL-004 Edit history and shortcut customization
 
 Status: `Planned`
 
@@ -54,7 +54,7 @@ Scope: Add command-based undo and redo for supported session and processing-sett
 
 Acceptance: Supported edits undo and redo safely. Shortcut conflicts are detected before saving. Defaults can be restored.
 
-### CE-005 Autosave and crash recovery
+### EXPERIMENTAL-005 Autosave and crash recovery
 
 Status: `Planned`
 
@@ -62,7 +62,7 @@ Scope: Add opt-in autosave for sessions, receipts, and relevant UI state using a
 
 Acceptance: Partial writes never replace valid documents. Recovery entries identify their source and timestamp. Cleanup never deletes user media.
 
-### CE-006 Scopes and HDR monitoring
+### EXPERIMENTAL-006 Scopes and HDR monitoring
 
 Status: `Planned`
 
@@ -70,7 +70,7 @@ Scope: Extend waveform, parade, histogram, vectorscope, and related monitoring w
 
 Acceptance: Scope values match the active frame and processing settings. SDR and HDR modes are explicit. Empty frames, extreme values, and channel changes have focused coverage.
 
-### CE-007 OCIO and ACES-compatible color management
+### EXPERIMENTAL-007 OCIO and ACES-compatible color management
 
 Status: `Planned`
 
@@ -78,7 +78,7 @@ Scope: Define a color-management boundary that loads an approved OpenColorIO con
 
 Acceptance: Active configuration and transforms are visible. Existing behavior remains the default without a selected configuration. Invalid configurations fail with actionable diagnostics.
 
-### CE-008 Correct non-default LUT domain scaling
+### EXPERIMENTAL-008 Correct non-default LUT domain scaling
 
 Status: `Planned`
 
@@ -86,7 +86,7 @@ Scope: Correct `.cube` LUT handling when `DOMAIN_MIN` and `DOMAIN_MAX` differ fr
 
 Acceptance: 1D and 3D LUTs map non-default domains correctly. Malformed domains are rejected. Identity, offset, narrow, and out-of-range cases are covered.
 
-### CE-009 Normalize bad-pixel map coordinates
+### EXPERIMENTAL-009 Normalize bad-pixel map coordinates
 
 Status: `Planned`
 
@@ -94,7 +94,7 @@ Scope: Audit coordinate origin, crop, binning, rotation, and sensor-dimension ha
 
 Acceptance: Maps land on intended pixels in preview and export. Duplicate, out-of-range, and malformed coordinates fail safely. Crop, binning, and rotation fixtures cover the supported cases.
 
-### CE-010 JPEG2000 and CinemaDNG handling
+### EXPERIMENTAL-010 JPEG2000 and CinemaDNG handling
 
 Status: `Planned`
 
@@ -102,7 +102,7 @@ Scope: Resolve JPEG2000-to-CinemaDNG behavior. Implement supported decoding and 
 
 Acceptance: Supported combinations are reported before processing. Output preserves dimensions, bit depth, profile, metadata, and frame order. Unsupported cases create no partial output.
 
-### CE-011 CineForm and McRAW metadata validation
+### EXPERIMENTAL-011 CineForm and McRAW metadata validation
 
 Status: `Planned`
 
@@ -110,7 +110,7 @@ Scope: Validate CineForm dimension rounding and McRAW metadata extraction, inclu
 
 Acceptance: Metadata is consistent across import, preview, session, and export. Odd dimensions and long-clip timestamps have regression coverage. Failures identify the affected field.
 
-### CE-012 Proxy generation
+### EXPERIMENTAL-012 Proxy generation
 
 Status: `Planned`
 
@@ -118,7 +118,7 @@ Scope: Add deterministic proxy generation for supported MLV and CinemaDNG workfl
 
 Acceptance: Original media remains untouched. Jobs support progress, cancellation, restart, collision handling, and source-to-proxy association. A proxy can be selected for preview without changing export source semantics.
 
-### CE-013 Adaptive preview and read-ahead scheduling
+### EXPERIMENTAL-013 Adaptive preview and read-ahead scheduling
 
 Status: `Planned`
 
@@ -126,7 +126,7 @@ Scope: Add adaptive preview resolution and read-ahead scheduling based on playba
 
 Acceptance: Playback degrades gracefully under load, recovers quality when capacity returns, and cancels stale work. Scheduling does not starve export or corrupt cached frames.
 
-### CE-014 Explicit RAM and VRAM budgets
+### EXPERIMENTAL-014 Explicit RAM and VRAM budgets
 
 Status: `Planned`
 
@@ -134,7 +134,7 @@ Scope: Add configurable memory budgets for frame caches, debayer workers, previe
 
 Acceptance: The application reports estimated usage, prevents unbounded growth, and selects a documented fallback when a budget is reached. Budget behavior is covered by stress tests.
 
-### CE-015 GPU processing feasibility and boundary
+### EXPERIMENTAL-015 GPU processing feasibility and boundary
 
 Status: `Planned`
 
@@ -142,7 +142,7 @@ Scope: Profile representative processing stages and evaluate Vulkan, OpenCL, CUD
 
 Acceptance: The report identifies eligible stages, transfer costs, supported platforms, fallback behavior, and measurable targets. No backend is enabled without a CPU-equivalent correctness check.
 
-### CE-016 Hardware video encoding capability detection
+### EXPERIMENTAL-016 Hardware video encoding capability detection
 
 Status: `Planned`
 
@@ -150,7 +150,7 @@ Scope: Detect available H.264, HEVC, and AV1 hardware encoders and expose only v
 
 Acceptance: Unsupported encoders are rejected before export. Selected hardware paths report the encoder and pixel format. Software fallback remains explicit and testable.
 
-### CE-017 CE updater release feed
+### EXPERIMENTAL-017 Fork-testing snapshot feed
 
 Status: `Planned`
 
@@ -158,7 +158,7 @@ Scope: Point update checks at the CE release feed with CE versioning, channels, 
 
 Acceptance: Stable and pre-release channels are deterministic. The updater never proposes an upstream binary. Signature, version, network, and malformed-response failures are actionable.
 
-### CE-018 Managed FFmpeg export processes
+### EXPERIMENTAL-018 Managed FFmpeg export processes
 
 Status: `Planned`
 
@@ -166,7 +166,7 @@ Scope: Replace legacy shell-based FFmpeg frame-export pipelines with managed pro
 
 Acceptance: Arguments are passed without shell interpolation. Cancellation terminates the correct job and preserves existing outputs. Logs identify the command phase and failure reason.
 
-### CE-019 Resource ownership and worker shutdown audit
+### EXPERIMENTAL-019 Resource ownership and worker shutdown audit
 
 Status: `Planned`
 
@@ -174,7 +174,7 @@ Scope: Finish the remaining ownership review for filters, cache workers, chromat
 
 Acceptance: Sanitizer and stress runs show no new leaks, use-after-free, double close, or unjoined worker. Every owner and shutdown path is documented at the relevant boundary.
 
-### CE-020 Safe post-export script execution
+### EXPERIMENTAL-020 Safe post-export script execution
 
 Status: `Planned`
 
@@ -182,7 +182,7 @@ Scope: Give every post-export script job a private temporary directory, remove f
 
 Acceptance: Concurrent jobs cannot read or overwrite one another's context. Failed scripts retain diagnostics without deleting unrelated files. Existing script compatibility is preserved through documented environment variables.
 
-### CE-021 OpenEXR and professional export coverage
+### EXPERIMENTAL-021 OpenEXR and professional export coverage
 
 Status: `Planned`
 
@@ -190,7 +190,7 @@ Scope: Define the supported OpenEXR and professional export formats, including b
 
 Acceptance: Each advertised format has a capability check, a representative fixture, metadata expectations, and a documented limitation where the platform or encoder cannot provide it.
 
-### CE-022 Windows and Qt5 runtime validation
+### EXPERIMENTAL-022 Windows and Qt5 runtime validation
 
 Status: `Planned`
 

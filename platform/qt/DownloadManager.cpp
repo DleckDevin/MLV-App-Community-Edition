@@ -65,7 +65,7 @@ void DownloadManager::doDownload(const QUrl &url, const QString &destinationDire
 
     QNetworkRequest request(url);
     QString userAgent = QCoreApplication::applicationName();
-    if( userAgent.isEmpty() ) userAgent = "MLVApp";
+    if( userAgent.isEmpty() ) userAgent = "Mlvapp-fork-testing-404-experimental";
     if( !QCoreApplication::applicationVersion().isEmpty() )
         userAgent += "/" + QCoreApplication::applicationVersion();
     request.setHeader( QNetworkRequest::UserAgentHeader, userAgent );

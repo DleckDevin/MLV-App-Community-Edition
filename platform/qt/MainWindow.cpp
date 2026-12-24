@@ -99,7 +99,7 @@ extern const char* camidGetCameraName(uint32_t cameraModel, int camname_type);
 }
 #endif
 
-#define APPNAME "MLV App"
+#define APPNAME "Mlvapp fork testing 404"
 #define VERSION QString("%1.%2").arg(VERSION_MAJOR).arg(VERSION_MINOR)
 #define GITVERSION QString("CEv%1.%2.%3").arg(VERSION_MAJOR).arg(VERSION_MINOR).arg(VERSION_PATCH)
 
@@ -1033,7 +1033,7 @@ int MainWindow::openMlv( QString fileName )
     }
 
     //Set window title to filename
-    this->setWindowTitle( QString( "MLV App | %1" ).arg( fileName ) );
+    this->setWindowTitle( QString( "Mlvapp fork testing 404 | %1" ).arg( fileName ) );
 
     m_fileLoaded = false;
 
@@ -4366,8 +4366,8 @@ void MainWindow::on_actionImportReceipt_triggered()
 
     QString path = QFileInfo( m_lastReceiptFileName ).absolutePath();
     QString fileName = QFileDialog::getOpenFileName(this,
-                                           tr("Open MLV App Receipt Xml"), path,
-                                           tr("MLV App Receipt Xml files (*.marxml)"));
+                                           tr("Open Mlvapp fork testing 404 Receipt XML"), path,
+                                           tr("Mlvapp fork testing 404 Receipt XML files (*.marxml)"));
     if( fileName.isEmpty() ) return;
 
     QFile file( fileName );
@@ -4418,8 +4418,8 @@ void MainWindow::on_actionExportReceipt_triggered()
 
     QString path = QFileInfo( m_lastReceiptFileName ).absolutePath();
     QString fileName = QFileDialog::getSaveFileName(this,
-                                           tr("Save MLV App Receipt Xml"), path,
-                                           tr("MLV App Receipt Xml files (*.marxml)"));
+                                           tr("Save Mlvapp fork testing 404 Receipt XML"), path,
+                                           tr("Mlvapp fork testing 404 Receipt XML files (*.marxml)"));
 
     //Abort selected
     if( !completeSavePath( this, fileName, ".marxml" ) ) return;
@@ -5160,7 +5160,7 @@ void MainWindow::deleteSession()
     m_pModel->clear();
 
     //Set window title to filename
-    this->setWindowTitle( QString( "MLV App" ) );
+    this->setWindowTitle( QString( "Mlvapp fork testing 404" ) );
 
     //disable drawing and kill old timer and old WaveFormMonitor
     m_fileLoaded = false;
@@ -8318,8 +8318,8 @@ void MainWindow::on_actionOpenSession_triggered()
     if( !QDir( path ).exists() ) path = QDir::homePath();
 
     QString fileName = QFileDialog::getOpenFileName(this,
-                                           tr("Open MLV App Session Xml"), path,
-                                           tr("MLV App Session Xml files (*.masxml)"));
+                                           tr("Open Mlvapp fork testing 404 Session XML"), path,
+                                           tr("Mlvapp fork testing 404 Session XML files (*.masxml)"));
 
     //Abort selected
     if( fileName.size() == 0 ) return;
@@ -8352,8 +8352,8 @@ bool MainWindow::on_actionSaveAsSession_triggered()
 
     QString path = QFileInfo( m_lastSessionFileName ).absolutePath();
     QString fileName = QFileDialog::getSaveFileName(this,
-                                           tr("Save MLV App Session Xml"), path,
-                                           tr("MLV App Session Xml files (*.masxml)"));
+                                           tr("Save Mlvapp fork testing 404 Session XML"), path,
+                                           tr("Mlvapp fork testing 404 Session XML files (*.masxml)"));
 
     //Abort selected
     if( !completeSavePath( this, fileName, ".masxml" ) ) return false;
@@ -10887,7 +10887,7 @@ void MainWindow::on_toolButtonCutIn_clicked(void)
     if( !m_fileLoaded ) return;
     if( ui->horizontalSliderPosition->value() + 1 > ui->spinBoxCutOut->value() )
     {
-        QMessageBox::warning( this, tr( "MLV App" ), tr( "Can't set cut in after cut out!" ) );
+        QMessageBox::warning( this, tr( "Mlvapp fork testing 404" ), tr( "Can't set cut in after cut out!" ) );
     }
     else
     {
@@ -10901,7 +10901,7 @@ void MainWindow::on_toolButtonCutOut_clicked(void)
     if( !m_fileLoaded ) return;
     if( ui->horizontalSliderPosition->value() + 1 < ui->spinBoxCutIn->value() )
     {
-        QMessageBox::warning( this, tr( "MLV App" ), tr( "Can't set cut out before cut in!" ) );
+        QMessageBox::warning( this, tr( "Mlvapp fork testing 404" ), tr( "Can't set cut out before cut in!" ) );
     }
     else
     {
@@ -11043,14 +11043,14 @@ void MainWindow::mpTcLabel_customContextMenuRequested(const QPoint &pos)
 void MainWindow::on_actionTimecodePositionMiddle_triggered()
 {
     m_timeCodePosition = 1;
-    QMessageBox::information( this, QString( "MLV App" ), tr( "Please restart MLV App." ) );
+    QMessageBox::information( this, QString( "Mlvapp fork testing 404" ), tr( "Please restart Mlvapp fork testing 404." ) );
 }
 
 //Move Timecode label right
 void MainWindow::on_actionTimecodePositionRight_triggered()
 {
     m_timeCodePosition = 0;
-    QMessageBox::information( this, QString( "MLV App" ), tr( "Please restart MLV App." ) );
+    QMessageBox::information( this, QString( "Mlvapp fork testing 404" ), tr( "Please restart Mlvapp fork testing 404." ) );
 }
 
 //TimeCode label doubleclicked
@@ -11635,8 +11635,8 @@ void MainWindow::on_actionUseDefaultReceipt_triggered(bool checked)
     ui->actionPlay->setChecked( false );
 
     QString fileName = QFileDialog::getOpenFileName(this,
-                                           tr("Open MLV App Receipt Xml"), m_defaultReceiptFileName,
-                                           tr("MLV App Receipt Xml files (*.marxml)"));
+                                           tr("Open Mlvapp fork testing 404 Receipt XML"), m_defaultReceiptFileName,
+                                           tr("Mlvapp fork testing 404 Receipt XML files (*.marxml)"));
 
     //Abort selected
     if( fileName.size() == 0 )
@@ -11960,7 +11960,7 @@ void MainWindow::on_actionSaveSessionMetadata_triggered()
 
     QString path = QFileInfo( m_lastSessionFileName ).absolutePath();
     QString fileName = QFileDialog::getSaveFileName(this,
-                                           tr("Save MLV App Session Metadata"), path,
+                                           tr("Save Mlvapp fork testing 404 Session Metadata"), path,
                                            tr("CSV (*.csv)"));
 
     //Abort selected

@@ -85,9 +85,9 @@ if [ "$(uname -s 2>/dev/null || printf unknown)" = Darwin ] && command -v plutil
 fi
 
 if [ -n "$ARCH" ]; then
-    OUTPUT="$OUTPUT_DIR/MLVAppCE-${VERSION}-macos-${ARCH}.dmg"
+    OUTPUT="$OUTPUT_DIR/Mlvapp-fork-testing-404-${VERSION}-macos-${ARCH}.dmg"
 else
-    OUTPUT="$OUTPUT_DIR/MLVAppCE.${VERSION}.OSX.dmg"
+    OUTPUT="$OUTPUT_DIR/Mlvapp-fork-testing-404.${VERSION}.OSX.dmg"
 fi
 TEMP_OUTPUT="$OUTPUT.tmp.$$"
 cleanup()
@@ -99,7 +99,7 @@ cleanup()
 trap cleanup EXIT HUP INT TERM
 
 if ! "$CREATE_DMG" \
-    --volname "MLV App CE ${VERSION} Installer" \
+    --volname "Mlvapp fork testing 404 experimental snapshot ${VERSION}" \
     --volicon "$APP_ICON" \
     --background "$BACKGROUND" \
     --window-pos 200 120 \

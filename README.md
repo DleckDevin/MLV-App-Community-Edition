@@ -1,10 +1,10 @@
 # MLV App Community Edition
 
-[![Linux release](https://img.shields.io/github/v/release/DleckDevin/MLV-App-Community-Edition?display_name=tag&sort=semver&label=latest%20Linux%20release)](https://github.com/DleckDevin/MLV-App-Community-Edition/releases)
+[![Linux release](https://img.shields.io/github/v/release/DleckDevin/Mlvapp-fork-testing-404?display_name=tag&sort=semver&label=latest%20Linux%20release)](https://github.com/DleckDevin/Mlvapp-fork-testing-404/releases)
 [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 [![Based on MLV App](https://img.shields.io/badge/based%20on-MLV%20App-6f42c1)](https://github.com/ilia3101/MLV-App)
 
-[![Download latest Linux AppImage](https://img.shields.io/badge/Download-latest%20Linux%20AppImage-2ea44f?logo=linux&logoColor=white)](https://github.com/DleckDevin/MLV-App-Community-Edition/releases/latest)
+[![Download latest Linux AppImage](https://img.shields.io/badge/Download-latest%20Linux%20AppImage-2ea44f?logo=linux&logoColor=white)](https://github.com/DleckDevin/Mlvapp-fork-testing-404/releases/latest)
 
 **MLV App Community Edition (MLV App CE)** is an independent, community-maintained fork of [MLV App](https://github.com/ilia3101/MLV-App) for viewing, processing, and exporting Magic Lantern MLV and MCRAW footage. It keeps the familiar Qt workflow while improving build reliability, export throughput, diagnostics, scripting, and maintainability.
 
@@ -14,12 +14,12 @@ The application itself continues to use the compatible `MLV App` settings and fi
 
 ## Start here
 
-- **Using a release:** download the single Linux AppImage and its adjacent `.sha256` file from [CE Releases](https://github.com/DleckDevin/MLV-App-Community-Edition/releases). Verify it if desired, mark the AppImage executable once, and launch it directly. No extraction or terminal reassembly is required.
+- **Using a release:** download the single Linux AppImage and its adjacent `.sha256` file from [CE Releases](https://github.com/DleckDevin/Mlvapp-fork-testing-404/releases). Verify it if desired, mark the AppImage executable once, and launch it directly. No extraction or terminal reassembly is required.
 - **Building from source:** follow [Building MLV App](docs/BUILDING.md). The normal build is the Qt application in `platform/qt/`; the Cocoa application is legacy and not recommended.
 - **Using the application:** follow the workflow below, then see [Troubleshooting](docs/TROUBLESHOOTING.md) for common failures.
 - **Contributing:** read [Developer onboarding](docs/DEVELOPING.md) before changing code or preparing a pull request.
 - **Maintaining a fork or release:** use [Release checklist](docs/RELEASING.md).
-- **Planning CE work:** use the [CE roadmap](docs/ROADMAP.md) for the overall plan and the [CE issue tracker](https://github.com/DleckDevin/MLV-App-Community-Edition/issues) for active work.
+- **Planning CE work:** use the [CE roadmap](docs/ROADMAP.md) for the overall plan and the [CE issue tracker](https://github.com/DleckDevin/Mlvapp-fork-testing-404/issues) for active work.
 
 ## Quick start
 
@@ -90,8 +90,8 @@ mlvapp --run-script NAME [--script-dir DIRECTORY] [--context-dir DIRECTORY]
 
 ### MLV App CE
 
-- **Downloads:** [CE Releases](https://github.com/DleckDevin/MLV-App-Community-Edition/releases) — each tagged Linux release publishes one complete Qt6 x86-64 AppImage plus its `.sha256` checksum. Download that single AppImage directly; no terminal reassembly is required.
-- **Issues:** use the [CE issue tracker](https://github.com/DleckDevin/MLV-App-Community-Edition/issues) for active work and the [CE roadmap](docs/ROADMAP.md) for the overall plan.
+- **Downloads:** [CE Releases](https://github.com/DleckDevin/Mlvapp-fork-testing-404/releases) — each tagged Linux release publishes one complete Qt6 x86-64 AppImage plus its `.sha256` checksum. Download that single AppImage directly; no terminal reassembly is required.
+- **Issues:** use the [CE issue tracker](https://github.com/DleckDevin/Mlvapp-fork-testing-404/issues) for active work and the [CE roadmap](docs/ROADMAP.md) for the overall plan.
 - **Documentation:** [in-app user manual](platform/qt/help/help.htm), [build guide](docs/BUILDING.md), and [troubleshooting](docs/TROUBLESHOOTING.md).
 - **Automation policy:** tagged `ce-v*` builds publish releases; manual builds create short-retention artifacts; pull requests and ordinary pushes do not consume build minutes.
 

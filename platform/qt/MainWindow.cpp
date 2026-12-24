@@ -11151,7 +11151,7 @@ void MainWindow::on_lineEditDarkFrameFile_textChanged(const QString &arg1)
 //Check if there is an update availlable
 void MainWindow::on_actionCheckForUpdates_triggered( void )
 {
-    CUpdaterDialog dialog( this, QString( "https://api.github.com/repos/DleckDevin/MLV-App-Community-Edition/releases" ), GITVERSION, false );
+    CUpdaterDialog dialog( this, QString( "https://api.github.com/repos/DleckDevin/Mlvapp-fork-testing-404/releases" ), GITVERSION, false );
     dialog.exec();
 
     QSettings set( QSettings::UserScope, "magiclantern.MLVApp", "MLVApp" );
@@ -11163,7 +11163,7 @@ void MainWindow::on_actionCheckForUpdates_triggered( void )
 //Autocheck for updates told there is an update
 void MainWindow::updateCheck(void)
 {
-    Updater *pUpdater = new Updater(this, QString( "https://api.github.com/repos/DleckDevin/MLV-App-Community-Edition/releases" ), GITVERSION);
+    Updater *pUpdater = new Updater(this, QString( "https://api.github.com/repos/DleckDevin/Mlvapp-fork-testing-404/releases" ), GITVERSION);
     if( pUpdater->isUpdateAvailable() ) on_actionCheckForUpdates_triggered();
     else checkFocusPixelUpdate();
     delete pUpdater;

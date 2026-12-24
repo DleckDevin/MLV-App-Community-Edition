@@ -4,6 +4,8 @@
 [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 [![Based on MLV App](https://img.shields.io/badge/based%20on-MLV%20App-6f42c1)](https://github.com/ilia3101/MLV-App)
 
+[![Download latest Linux AppImage](https://img.shields.io/badge/Download-latest%20Linux%20AppImage-2ea44f?logo=linux&logoColor=white)](https://github.com/DleckDevin/MLV-App-Community-Edition/releases/latest)
+
 **MLV App Community Edition (MLV App CE)** is an independent, community-maintained fork of [MLV App](https://github.com/ilia3101/MLV-App) for viewing, processing, and exporting Magic Lantern MLV and MCRAW footage. It keeps the familiar Qt workflow while improving build reliability, export throughput, diagnostics, scripting, and maintainability.
 
 > **Important:** This is **not an official upstream MLV App release** and is not affiliated with Magic Lantern or the upstream maintainer. Use the CE release page and issue tracker for CE binaries and CE-specific problems. Upstream remains the authoritative project for the original application.
@@ -91,6 +93,33 @@ mlvapp --run-script NAME [--script-dir DIRECTORY] [--context-dir DIRECTORY]
 - **Issues:** [CE issue tracker](https://github.com/DleckDevin/MLV-App-Community-Edition/issues) — include the CE tag, operating system, Qt major version, source clip type, and export path.
 - **Documentation:** [in-app user manual](platform/qt/help/help.htm), [build guide](docs/BUILDING.md), and [troubleshooting](docs/TROUBLESHOOTING.md).
 - **Automation policy:** tagged `ce-v*` builds publish releases; manual builds create short-retention artifacts; pull requests and ordinary pushes do not consume build minutes.
+
+## Changelog
+
+### MLV App CE v1.16.0
+
+#### Reliability and validation
+
+- Added stronger bounds checks for MLV frame indexes, chunk references, frame dimensions, metadata offsets, and metadata block sizes.
+- Added regression coverage for malformed and out-of-range MLV container data.
+- Kept the normal regression suite, sanitizer suite, playback tests, export-settings tests, external-tool tests, and Qt6 build green.
+
+#### Processing and resource handling
+
+- Hardened resource ownership and failure cleanup in threaded blur, filters, GenAnn, spline interpolation, and Sobel processing.
+- Preserved focus-pixel maps, dead and bad-pixel correction, stripes, Dual ISO, demosaic processing, and intentional exposure handling.
+
+#### Manual and scripting support
+
+- Hardened Markdown manual rendering with escaping, URL validation, parser limits, and safer HTML handling.
+- Improved external-tool validation, launch failure reporting, and transcode orchestration.
+
+#### Packaging and releases
+
+- Improved macOS bundle metadata and installer version handling.
+- Added a Qt6 Linux release workflow with packaged smoke checks.
+- Changed Linux releases to publish one complete x86-64 AppImage plus one SHA-256 checksum instead of split terminal attachment parts.
+- Added fork identity, build, troubleshooting, and release documentation for MLV App Community Edition.
 
 ### Upstream MLV App
 

@@ -19,6 +19,7 @@ The application itself continues to use the compatible `MLV App` settings and fi
 - **Using the application:** follow the workflow below, then see [Troubleshooting](docs/TROUBLESHOOTING.md) for common failures.
 - **Contributing:** read [Developer onboarding](docs/DEVELOPING.md) before changing code or preparing a pull request.
 - **Maintaining a fork or release:** use [Release checklist](docs/RELEASING.md).
+- **Planning CE work:** use the [CE roadmap](docs/ROADMAP.md) for the overall plan and the [CE issue tracker](https://github.com/DleckDevin/MLV-App-Community-Edition/issues) for active work.
 
 ## Quick start
 
@@ -90,7 +91,7 @@ mlvapp --run-script NAME [--script-dir DIRECTORY] [--context-dir DIRECTORY]
 ### MLV App CE
 
 - **Downloads:** [CE Releases](https://github.com/DleckDevin/MLV-App-Community-Edition/releases) — each tagged Linux release publishes one complete Qt6 x86-64 AppImage plus its `.sha256` checksum. Download that single AppImage directly; no terminal reassembly is required.
-- **Issues:** [CE issue tracker](https://github.com/DleckDevin/MLV-App-Community-Edition/issues) — include the CE tag, operating system, Qt major version, source clip type, and export path.
+- **Issues:** use the [CE issue tracker](https://github.com/DleckDevin/MLV-App-Community-Edition/issues) for active work and the [CE roadmap](docs/ROADMAP.md) for the overall plan.
 - **Documentation:** [in-app user manual](platform/qt/help/help.htm), [build guide](docs/BUILDING.md), and [troubleshooting](docs/TROUBLESHOOTING.md).
 - **Automation policy:** tagged `ce-v*` builds publish releases; manual builds create short-retention artifacts; pull requests and ordinary pushes do not consume build minutes.
 

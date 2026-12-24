@@ -31,7 +31,7 @@ The executable name depends on the platform:
 | --- | --- | --- |
 | Linux | `mlvapp` | The complete Qt6 AppImage, or `mlvapp` from a local build |
 | Windows | `MLVApp.exe` | `MLVApp.exe` |
-| macOS | `MLV App.app` | `MLV App.app` |
+| macOS | `Mlvapp fork testing 404.app` | `Mlvapp fork testing 404.app` |
 
 For an experimental Linux artifact, run `chmod +x Mlvapp-fork-testing-404-*-linux-x86_64.AppImage` once if you choose to inspect it. Its Qt runtime, FFmpeg, and `raw2mlv` are bundled. FFmpeg is required for most video exports, and `raw2mlv` is required for the optional RAW-image transcode workflow.
 

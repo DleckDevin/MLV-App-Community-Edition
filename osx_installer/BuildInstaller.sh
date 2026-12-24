@@ -8,7 +8,7 @@ fail()
 }
 
 SCRIPT_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)
-APP_DIR=${MLVAPP_APP_DIR:-"$SCRIPT_DIR/app/MLV App.app"}
+APP_DIR=${MLVAPP_APP_DIR:-"$SCRIPT_DIR/app/Mlvapp fork testing 404.app"}
 case "$APP_DIR" in
     /*) ;;
     *) APP_DIR="$PWD/$APP_DIR" ;;
@@ -37,7 +37,7 @@ esac
 [ -d "$OUTPUT_DIR" ] || fail "output directory does not exist: $OUTPUT_DIR"
 [ -d "$APP_DIR/Contents" ] || fail "app bundle is missing Contents: $APP_DIR"
 [ -f "$APP_DIR/Contents/Info.plist" ] || fail "app bundle is missing Contents/Info.plist"
-[ -x "$APP_DIR/Contents/MacOS/MLV App" ] || fail "app bundle executable is missing or not executable"
+[ -x "$APP_DIR/Contents/MacOS/Mlvapp fork testing 404" ] || fail "app bundle executable is missing or not executable"
 [ -f "$BACKGROUND" ] || fail "DMG background is missing: $BACKGROUND"
 [ -x "$CREATE_DMG" ] || fail "create-dmg is missing or not executable: $CREATE_DMG"
 
@@ -70,7 +70,7 @@ check_architecture()
     esac
 }
 
-check_architecture "$APP_DIR/Contents/MacOS/MLV App"
+check_architecture "$APP_DIR/Contents/MacOS/Mlvapp fork testing 404"
 if [ "$REQUIRE_HELPERS" -eq 1 ]; then
     check_architecture "$APP_DIR/Contents/MacOS/ffmpeg"
     check_architecture "$APP_DIR/Contents/MacOS/raw2mlv"

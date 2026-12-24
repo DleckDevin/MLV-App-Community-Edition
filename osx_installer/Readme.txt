@@ -1,10 +1,10 @@
 Steps to pack the image:
 
 - Run Qt's deployment tool on the release bundle:
-  `<path to qt>/bin/macdeployqt <path to MLVApp release>/MLV\ App.app`
+  `<path to qt>/bin/macdeployqt <path to snapshot>/Mlvapp\ fork\ testing\ 404.app`
 - Set the release version once, for example: `VERSION=1.16.0`.
 - Sign the deployed app with the project's release identity and notarize it before publishing.
-- Copy `MLV App.app` to `osx_installer/app/` (or set `MLVAPP_APP_DIR` to another bundle path).
+- Copy `Mlvapp fork testing 404.app` to `osx_installer/app/` (or set `MLVAPP_APP_DIR` to another bundle path).
 - Build the DMG from any working directory:
   `MLVAPP_VERSION="$VERSION" MLVAPP_ARCH=arm64 ./osx_installer/BuildInstaller.sh`
 

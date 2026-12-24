@@ -13,7 +13,7 @@ greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 
 win32: TARGET = "MLVApp"
 linux-g++*: TARGET = "mlvapp"
-osx: TARGET = "MLV App"
+osx: TARGET = "Mlvapp fork testing 404"
 TEMPLATE = app
 
 # The following define makes your compiler emit warnings if you use
@@ -507,7 +507,7 @@ win32{
     RC_ICONS = MLVAPP.ico MLV.ico
     QMAKE_TARGET_COMPANY = magiclantern
     QMAKE_TARGET_DESCRIPTION = "Processing and converting tool for MLV files"
-    QMAKE_TARGET_PRODUCT = MLVApp
+    QMAKE_TARGET_PRODUCT = "Mlvapp fork testing 404"
     RC_CODEPAGE = 1252
 }
 macx{
